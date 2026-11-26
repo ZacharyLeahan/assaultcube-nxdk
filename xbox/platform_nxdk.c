@@ -1,3 +1,4 @@
+#include "map_rotation.h"
 #include <SDL.h>
 #include <hal/debug.h>
 #include <hal/video.h>
@@ -61,6 +62,22 @@ static const Clip clips[] = {
     [PICKUP_HEALTH]=CLIP(pickup_health), [PICKUP_HELMET]=CLIP(pickup_helmet), [PICKUP_ARMOUR]=CLIP(pickup_armour)
 };
 static SDL_AudioDeviceID audio_device;
+int platform_select_map(unsigned index) {
+    if (active_map==index) return 1;
+    unsigned previous=active_map;
+    if (audio_device) SDL_LockAudioDevice(audio_device);
+    gpu_unload_map();
+    active_map=index;
+    ambience_reset();
+    int loaded=gpu_load_map();
+    if (!loaded) {
+        gpu_unload_map();
+        active_map=previous;
+        if (!gpu_load_map()) XLaunchXBE(NULL);
+    }
+    if (audio_device) SDL_UnlockAudioDevice(audio_device);
+    return loaded;
+}
 
 enum { LOCAL_GUN, BOT_GUN, MOVEMENT, PICKUP, PAIN, BOT_VOICE, STANCE, AIR, IMPACT, LOCAL_STEPS, BOT_STEPS, EMPTY_CLICK, GIB };
 typedef struct { const int16_t *data; unsigned remaining; int left,right; MatchSound loop; unsigned started; MatchSound effect; } Voice;

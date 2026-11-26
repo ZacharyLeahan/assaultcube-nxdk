@@ -1,3 +1,4 @@
+#include "../map_rotation.h"
 #include "lan.h"
 #include "enet_platform.h"
 #include <enet/enet.h>
@@ -108,6 +109,7 @@ void stop(const char *why) {
     if(peer) enet_peer_reset(peer);
     if(!connect_start) connect_start=1;
     peer=nullptr;ready=alive=false;own=remote=-1;
+    platform_select_map(0);
     match_lan_stop();
 }
 void positions(Reader &r) {
@@ -140,7 +142,7 @@ void positions(Reader &r) {
         LanPose pose={{x/DMF,y/DMF,z/DMF},velocity,angle,tilt*90/degrees,
             movement/3%3-1,movement%3-1,(flags&128)!=0,movement/9==1,movement/9==2};
         match_lan_remote(&pose);
-        snprintf(status,sizeof(status),"LAN  ac_desert    %s #%d",lan_opponent_name(),cn);
+        snprintf(status,sizeof(status),"LAN  %s    %s #%d",bundled_maps[active_map].name,lan_opponent_name(),cn);
     }
 }
 void messages(Reader &r,unsigned now,int sender=-1) {
@@ -167,15 +169,17 @@ void messages(Reader &r,unsigned now,int sender=-1) {
         case SV_MAPCHANGE: {
             char map[48];r.string(map,sizeof(map));
             int mode=r.integer();r.skip(3);
-            if(!r.valid || strcmp(map,"ac_desert") || mode!=GMODE_DEATHMATCH) {stop("requires ac_desert deathmatch");return;}
+            int index=bundled_map_index(map);
+            if(!r.valid || index<0 || mode!=GMODE_DEATHMATCH) {stop("requires a bundled deathmatch map");return;}
+            if(!platform_select_map(index)) {stop("map load failed");return;}
             memset(grenade_ids,0,sizeof(grenade_ids));
             memset(deaths,0,sizeof(deaths));
             ready=joining=true;alive=remote_alive=intermission=false;
             remote_weapon=GUN_ASSAULT;match_lan_map(now);
-            // Size and map revision of the bundled official ac_desert.cgz.
-            m.word(SV_MAPIDENT);m.word(12629);m.word(19);m.transmit();
+            const MapIdentity &identity=bundled_maps[index];
+            m.word(SV_MAPIDENT);m.word(identity.size);m.word(identity.revision);m.transmit();
             next_spawn=now+1200;
-            snprintf(status,sizeof(status),"LAN  ac_desert    Joining");break;
+            snprintf(status,sizeof(status),"LAN  %s    Joining",map);break;
         }
         case SV_SPAWNSTATE: {
             life=r.integer();int hp=r.integer(),armour=r.integer();int primary=r.integer(),gun=r.integer();r.integer();
@@ -188,7 +192,7 @@ void messages(Reader &r,unsigned now,int sender=-1) {
             sent_weapon=gun;alive=true;joining=false;
             match_lan_spawn(hp,armour,primary,gun,ammo,mag);
             match_lan_remote_weapon(remote_weapon);
-            snprintf(status,sizeof(status),"LAN  ac_desert    Waiting for opponent");break;
+            snprintf(status,sizeof(status),"LAN  %s    Waiting for opponent",bundled_maps[active_map].name);break;
         }
         case SV_SPAWN:
             if(sender<0) return;
@@ -245,7 +249,7 @@ void messages(Reader &r,unsigned now,int sender=-1) {
             int cn=r.integer();
             if(cn<0 || cn>=MAXCLIENTS) break;
             if(cn==remote) {
-                snprintf(status,sizeof(status),"LAN  ac_desert    %s left",lan_opponent_name());
+                snprintf(status,sizeof(status),"LAN  %s    %s left",bundled_maps[active_map].name,lan_opponent_name());
                 remote=-1; remote_alive=false;
                 match_lan_hide();
             }
@@ -431,7 +435,7 @@ void read_listing(unsigned now,const ENetAddress &source,Reader &r) {
     }
     name[n]=0;
     const char *reason=protocol!=PROTOCOL_VERSION?"Version":
-        (map[0] || players) && (strcmp(map,"ac_desert") || mode!=GMODE_DEATHMATCH)?"Map/mode":
+        (map[0] || players) && (bundled_map_index(map)<0 || mode!=GMODE_DEATHMATCH)?"Map/mode":
         flags&(1<<PONGFLAG_PASSWORD)?"Password":
         ((flags>>PONGFLAG_MASTERMODE)&MM_MASK)==MM_PRIVATE?"Private":
         players>=capacity?"Full":nullptr;
@@ -447,7 +451,7 @@ void read_listing(unsigned now,const ENetAddress &source,Reader &r) {
     entry.last_seen=now;entry.joinable=!reason;
     ip4_addr_t ip;ip.addr=source.host;
     snprintf(entry.row,sizeof(entry.row),"%s   %d/%d   %s",name[0]?name:ip4addr_ntoa(&ip),
-             players,capacity,reason?reason:map[0]?"ac_desert DM":"Empty server");
+             players,capacity,reason?reason:map[0]?map:"Empty server");
 }
 void open_discovery() {
     discovery=enet_socket_create(ENET_SOCKET_TYPE_DATAGRAM);

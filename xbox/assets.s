@@ -1,21 +1,23 @@
 .section .rdata,"dr"
-.macro asset name
+.macro asset_file name path
 .p2align 4
 .globl _\name
 _\name:
-.incbin "generated/\name\().bin"
+.incbin "generated/\path\().bin"
 .globl _\name\()_end
 _\name\()_end:
+.endm
+.macro asset name
+asset_file \name \name
 .endm
 asset world
 asset deltas
 asset cell_light
-asset ambience
 asset gpu_geometry
 asset prop_triangles
 asset hud_poses
 asset bot_poses
-asset gpu_textures
+
 asset knife
 asset usp
 asset pistol_reload
@@ -69,3 +71,9 @@ asset grenade_throw
 asset grenade_bounce1
 asset grenade_bounce2
 asset grenade_exp
+
+asset_file second_world ac_desert2/world
+asset_file second_deltas ac_desert2/deltas
+asset_file second_cell_light ac_desert2/cell_light
+asset_file second_gpu_geometry ac_desert2/gpu_geometry
+asset_file second_prop_triangles ac_desert2/prop_triangles

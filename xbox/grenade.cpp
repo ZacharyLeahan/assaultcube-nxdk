@@ -1,5 +1,5 @@
 #include "grenade.h"
-#include "generated/water.h"
+#include "generated/rotation/water.h"
 #include <math.h>
 
 namespace {

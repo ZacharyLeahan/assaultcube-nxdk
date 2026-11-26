@@ -1,3 +1,6 @@
+#include "map_data.h"
+#include "ambience.h"
+#include <hal/debug.h>
 #include "gpu_render.h"
 #include "lan/lan.h"
 #include "geometry.h"
@@ -22,8 +25,8 @@ typedef struct { unsigned texture, first, count, primitive; } Batch;
 typedef struct { unsigned batch,offset,idle,indices,vertices; } HudFrame;
 typedef struct { int x, y, w, h; } Glyph;
 typedef struct { int x,y; unsigned first,count; } PropLightSpan;
-#include "generated/gpu.h"
-#include "generated/water.h"
+#include "generated/rotation/gpu.h"
+#include "generated/rotation/water.h"
 typedef struct {
     const unsigned short *poses;
     unsigned surfaces,death_batch;
@@ -32,18 +35,21 @@ typedef struct {
     unsigned icon_x,icon_y;
     const char *choice;
 } WeaponArt;
-static const WeaponArt weapon_art[]={
-    [VIEW_GRENADE]={grenade_batches,GRENADE_SURFACES,GRENADE_DEATH_BATCH,NULL,0,3,1,NULL},
-    [VIEW_RIFLE]={assault_batches,ASSAULT_SURFACES,0,assault_muzzle,.75f,2,1,"Y   Primary: MTP-57 rifle"},
-    [VIEW_SHOTGUN]={shotgun_batches,SHOTGUN_SURFACES,SHOTGUN_DEATH_BATCH,shotgun_muzzle,.75f,3,0,"Y   Primary: V-19 CS shotgun"},
-    [VIEW_SMG]={subgun_batches,SUBGUN_SURFACES,SUBGUN_DEATH_BATCH,subgun_muzzle,.55f,0,1,"Y   Primary: A-ARD/10 SMG"},
-    [VIEW_SNIPER]={sniper_batches,SNIPER_SURFACES,SNIPER_DEATH_BATCH,sniper_muzzle,.50f,1,1,"Y   Primary: AD-81 sniper   /   LT scope"},
-    [VIEW_CARBINE]={carbine_batches,CARBINE_SURFACES,CARBINE_DEATH_BATCH,carbine_muzzle,.50f,2,0,"Y   Primary: TMP-M&A CB carbine"},
-    [VIEW_PISTOL]={pistol_batches,PISTOL_SURFACES,0,pistol_muzzle,.25f,1,0,NULL},
-    [VIEW_AKIMBO]={pistol_batches,PISTOL_SURFACES,0,pistol_muzzle,.25f,1,0,NULL},
-    [VIEW_KNIFE]={knife_batches,KNIFE_SURFACES,KNIFE_DEATH_BATCH,NULL,0,0,0,NULL}
-};
-extern const unsigned char gpu_textures[];
+static WeaponArt weapon_art[VIEW_AKIMBO+1];
+static void select_weapon_art(void) {
+    const WeaponArt art[]={
+        [VIEW_GRENADE]={grenade_batches,GRENADE_SURFACES,GRENADE_DEATH_BATCH,NULL,0,3,1,NULL},
+        [VIEW_RIFLE]={assault_batches,ASSAULT_SURFACES,0,assault_muzzle,.75f,2,1,"Y   Primary: MTP-57 rifle"},
+        [VIEW_SHOTGUN]={shotgun_batches,SHOTGUN_SURFACES,SHOTGUN_DEATH_BATCH,shotgun_muzzle,.75f,3,0,"Y   Primary: V-19 CS shotgun"},
+        [VIEW_SMG]={subgun_batches,SUBGUN_SURFACES,SUBGUN_DEATH_BATCH,subgun_muzzle,.55f,0,1,"Y   Primary: A-ARD/10 SMG"},
+        [VIEW_SNIPER]={sniper_batches,SNIPER_SURFACES,SNIPER_DEATH_BATCH,sniper_muzzle,.50f,1,1,"Y   Primary: AD-81 sniper   /   LT scope"},
+        [VIEW_CARBINE]={carbine_batches,CARBINE_SURFACES,CARBINE_DEATH_BATCH,carbine_muzzle,.50f,2,0,"Y   Primary: TMP-M&A CB carbine"},
+        [VIEW_PISTOL]={pistol_batches,PISTOL_SURFACES,0,pistol_muzzle,.25f,1,0,NULL},
+        [VIEW_AKIMBO]={pistol_batches,PISTOL_SURFACES,0,pistol_muzzle,.25f,1,0,NULL},
+        [VIEW_KNIFE]={knife_batches,KNIFE_SURFACES,KNIFE_DEATH_BATCH,NULL,0,0,0,NULL}
+    };
+    memcpy(weapon_art,art,sizeof(art));
+}
 static Vertex *geometry;
 typedef struct { float u,v; } LightUV;
 static LightUV *world_light_uv;
@@ -60,17 +66,21 @@ typedef struct {
     float flash_radius;
 } WorldWeapon;
 #define WORLD_MODEL(id,name,muzzle,radius) {id##_BATCH,id##_POSE_BASE,id##_VERTICES,name##_indices,name##_neighbors,muzzle,radius}
-static const WorldWeapon world_weapons[]={
-    [VIEW_GRENADE]=WORLD_MODEL(WORLD_GRENADE,world_grenade,NULL,0),
-    [VIEW_RIFLE]=WORLD_MODEL(BOT_GUN,bot_gun,bot_gun_muzzle,.525f),
-    [VIEW_PISTOL]=WORLD_MODEL(WORLD_PISTOL,world_pistol,world_pistol_muzzle,.175f),
-    [VIEW_AKIMBO]=WORLD_MODEL(WORLD_PISTOL,world_pistol,world_pistol_muzzle,.175f),
-    [VIEW_KNIFE]=WORLD_MODEL(WORLD_KNIFE,world_knife,NULL,0),
-    [VIEW_SHOTGUN]=WORLD_MODEL(WORLD_SHOTGUN,world_shotgun,world_shotgun_muzzle,.525f),
-    [VIEW_SMG]=WORLD_MODEL(WORLD_SMG,world_smg,world_smg_muzzle,.385f),
-    [VIEW_CARBINE]=WORLD_MODEL(WORLD_CARBINE,world_carbine,world_carbine_muzzle,.35f),
-    [VIEW_SNIPER]=WORLD_MODEL(WORLD_SNIPER,world_sniper,world_sniper_muzzle,.7f)
-};
+static WorldWeapon world_weapons[VIEW_AKIMBO+1];
+static void select_world_weapons(void) {
+    const WorldWeapon art[]={
+        [VIEW_GRENADE]=WORLD_MODEL(WORLD_GRENADE,world_grenade,NULL,0),
+        [VIEW_RIFLE]=WORLD_MODEL(BOT_GUN,bot_gun,bot_gun_muzzle,.525f),
+        [VIEW_PISTOL]=WORLD_MODEL(WORLD_PISTOL,world_pistol,world_pistol_muzzle,.175f),
+        [VIEW_AKIMBO]=WORLD_MODEL(WORLD_PISTOL,world_pistol,world_pistol_muzzle,.175f),
+        [VIEW_KNIFE]=WORLD_MODEL(WORLD_KNIFE,world_knife,NULL,0),
+        [VIEW_SHOTGUN]=WORLD_MODEL(WORLD_SHOTGUN,world_shotgun,world_shotgun_muzzle,.525f),
+        [VIEW_SMG]=WORLD_MODEL(WORLD_SMG,world_smg,world_smg_muzzle,.385f),
+        [VIEW_CARBINE]=WORLD_MODEL(WORLD_CARBINE,world_carbine,world_carbine_muzzle,.35f),
+        [VIEW_SNIPER]=WORLD_MODEL(WORLD_SNIPER,world_sniper,world_sniper_muzzle,.7f)
+    };
+    memcpy(world_weapons,art,sizeof(art));
+}
 #undef WORLD_MODEL
 enum { SHADOW_CAPACITY=3*(2*(sizeof(body_indices)+WORLD_GUN_INDEX_BYTES))/sizeof(unsigned short) };
 static Position *shadow_positions, shadow_tip;
@@ -80,7 +90,8 @@ enum { STREAM_CAPACITY = 2048 + 4*(MARK_CAPACITY+SCORCH_CAPACITY) };
 static Vertex *stream;
 static unsigned cursor, first;
 static unsigned char tint[4] = {255,255,255,255};
-static GLuint textures[sizeof(images)/sizeof(images[0])];
+static GLuint textures[images_capacity];
+static unsigned texture_count;
 static float aspect, hud_width;
 enum { RADAR_SEGMENTS = 32 };
 static struct { float x, y; } radar_rim[RADAR_SEGMENTS+1];
@@ -119,6 +130,7 @@ static voidpf zalloc_gpu(voidpf opaque, uInt count, uInt size) {
 static void zfree_gpu(voidpf opaque, voidpf data) { (void)opaque; free(data); }
 
 static int gpu_failure(int line,int texture) {
+    debugPrint("GPU load failed, line %d texture %d\n",line,texture);
     FILE *f=fopen("D:\\gpu-init-error.txt","w");
     if(f) {fprintf(f,"Renderer initialization failed at line %d, texture %d\n",line,texture);fclose(f);}
     return 0;
@@ -137,7 +149,11 @@ static int upload_texture(unsigned i,unsigned slot) {
     const ImageInfo *im=&images[i];
     unsigned char *pixels=malloc(im->unpacked);
     if(!pixels) return 0;
-    if(!unpack_asset(gpu_textures+im->offset,im->bytes,pixels,im->unpacked)) {free(pixels);return 0;}
+    unsigned char *packed=malloc(im->bytes);
+    int ok=packed && map_data_read(im->offset,packed,im->bytes) &&
+        unpack_asset(packed,im->bytes,pixels,im->unpacked);
+    free(packed);
+    if (!ok) {free(pixels);return 0;}
     glBindTexture(GL_TEXTURE_2D,textures[slot]);
     glTexParameteri(GL_TEXTURE_2D,GL_GENERATE_MIPMAP,im->mip && !im->indexed);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
@@ -164,8 +180,9 @@ static int upload_texture(unsigned i,unsigned slot) {
     return glGetError()==GL_NO_ERROR;
 }
 // Only the two players visible in this duel need resident NV2A skin textures.
+static int resident[2]={0,4};
 static void update_player_skins(const MatchView *v) {
-    static int resident[2]={0,4};
+
     for(int local=0;local<2;++local) {
         int skin=(!local && v->stock_round)?v->offline_bot_skin:lan_skin(local);
         if(skin==resident[local]) continue;
@@ -183,8 +200,7 @@ int gpu_init(int width, int height) {
         radar_rim[i].x=cosf(a);
         radar_rim[i].y=sinf(a);
     }
-    if (pbgl_init(1)) return gpu_failure(__LINE__,texture_index);
-    shot_light_init();
+    if (!map_data_open() || pbgl_init(1)) return gpu_failure(__LINE__,texture_index);
     stream = pbgl_alloc(STREAM_CAPACITY*sizeof(Vertex));
     if (!stream) return gpu_failure(__LINE__,texture_index);
     aspect = (float)width/height;
@@ -192,20 +208,51 @@ int gpu_init(int width, int height) {
     glViewport(0,0,width,height);
     pbgl_set_swap_interval(0);
     pb_show_debug_screen();
-    void *buffer = pbgl_alloc(VERTEX_BYTES);
-    if (!buffer) return gpu_failure(__LINE__,texture_index);
-    extern const unsigned char gpu_geometry[],gpu_geometry_end[];
+    return gpu_load_map();
+}
+
+void gpu_unload_map(void) {
+    glFinish();
+    glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,0);
+    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,0);
+    if (texture_count) glDeleteTextures(texture_count,textures);
+    texture_count=0;
+    if (geometry) pbgl_free(geometry);
+    geometry=NULL;
+    if (world_light_uv) pbgl_free(world_light_uv);
+    world_light_uv=NULL;
+    if (pose_positions) pbgl_free(pose_positions);
+    pose_positions=NULL;
+    if (shadow_positions) pbgl_free(shadow_positions);
+    shadow_positions=NULL;
+}
+
+int gpu_load_map(void) {
+    int texture_index=-1;
+    if (!ambience_load()) return gpu_failure(__LINE__,-1);
+    select_weapon_art();select_world_weapons();
+    resident[0]=0;resident[1]=4;
+    shot_light_init();
+    geometry = pbgl_alloc(VERTEX_BYTES);
+    if (!geometry) return gpu_failure(__LINE__,texture_index);
+    extern const unsigned char gpu_geometry[],gpu_geometry_end[],second_gpu_geometry[],second_gpu_geometry_end[];
+    const unsigned char *packed=active_map?second_gpu_geometry:gpu_geometry;
+    const unsigned char *end=active_map?second_gpu_geometry_end:gpu_geometry_end;
     // Inflate in cached memory. NV2A geometry is write-combined and expensive
     // for the CPU to read back, including while generating light coordinates.
     Vertex *source=malloc(VERTEX_BYTES);
-    if(!source || !unpack_asset(gpu_geometry,(uintptr_t)gpu_geometry_end-(uintptr_t)gpu_geometry,source,VERTEX_BYTES))
+    if(!source || !unpack_asset(packed,(uintptr_t)end-(uintptr_t)packed,source,VERTEX_BYTES)) {
+        free(source);
         return gpu_failure(__LINE__,texture_index);
-    memcpy(buffer,source,VERTEX_BYTES);
-    geometry = buffer;
+    }
+    memcpy(geometry,source,VERTEX_BYTES);
     const Batch *last_world=&batches[WORLD_BATCHES-1];
     unsigned world_count=last_world->first+last_world->count;
     world_light_uv=pbgl_alloc(world_count*sizeof(*world_light_uv));
-    if (!world_light_uv) return gpu_failure(__LINE__,texture_index);
+    if (!world_light_uv) {
+        free(source);
+        return gpu_failure(__LINE__,texture_index);
+    }
     for (unsigned i=0;i<world_count;++i)
         world_light_uv[i]=(LightUV){(source[i].x+.5f)/256,(source[i].y+.5f)/256};
     free(source);
@@ -223,8 +270,10 @@ int gpu_init(int width, int height) {
     if (!pose_positions) return gpu_failure(__LINE__,texture_index);
     shadow_positions=pbgl_alloc(SHADOW_CAPACITY*sizeof(Position));
     if (!shadow_positions) return gpu_failure(__LINE__,texture_index);
-    glGenTextures(sizeof(textures)/sizeof(textures[0]),textures);
-    for (unsigned i=0;i<sizeof(textures)/sizeof(textures[0]);++i) {
+    glGenTextures(images_capacity,textures);
+    if (glGetError()!=GL_NO_ERROR) return gpu_failure(__LINE__,-1);
+    texture_count=images_capacity;
+    for (unsigned i=0;i<images_count;++i) {
         if(i>=FIRST_PLAYER_SKIN && i<FIRST_PLAYER_SKIN+10 && i!=FIRST_PLAYER_SKIN && i!=FIRST_PLAYER_SKIN+4) continue;
         if(!upload_texture(i,i)) return gpu_failure(__LINE__,i);
     }
@@ -271,7 +320,7 @@ static void update_shot_lighting(const MatchView *v) {
         glTexSubImage2D(GL_TEXTURE_2D,0,x,y,width,width,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
     }
     glActiveTexture(GL_TEXTURE0);
-    for (unsigned i=0;i<sizeof(prop_lights)/sizeof(prop_lights[0]);++i) {
+    for (unsigned i=0;i<prop_lights_count;++i) {
         const PropLightSpan *p=prop_lights+i;
         for (unsigned j=0;j<changes;++j) {
             if ((unsigned)(p->x-dirty[j].x)>=(unsigned)dirty[j].width || (unsigned)(p->y-dirty[j].y)>=(unsigned)dirty[j].width) continue;
@@ -425,7 +474,7 @@ static void draw_water(unsigned ms) {
     glBindTexture(GL_TEXTURE_2D,textures[SOLID_TEX]);
     float t=fmodf(ms/(300.f*6.2831853f),1.f);
     begin_quads();
-    for (unsigned i=0;i<sizeof(water_patches)/sizeof(water_patches[0]);++i) {
+    for (unsigned i=0;i<water_patches_count;++i) {
         for (unsigned j=0;j<4;++j) {
             int x=water_patches[i][0]+4*(j==1||j==2),y=water_patches[i][1]+4*(j>=2);
             float phase=x*y*(.1f/6.2831853f)+t;
@@ -935,7 +984,9 @@ static void scoreboard(const MatchView *v) {
     begin_quads(); quad(x,220,600,104+32*count,0,0,1,1); end_quads();
     glBindTexture(GL_TEXTURE_2D,textures[FONT_TEX]);
     color(1,1,1,1);
-    text(x+20,235,25,v->phase==INTERMISSION?"ac_desert  /  Game over":"ac_desert  /  Deathmatch");
+    char heading[64];
+    snprintf(heading,sizeof(heading),"%s  /  %s",bundled_maps[active_map].name,v->phase==INTERMISSION?"Game over":"Deathmatch");
+    text(x+20,235,25,heading);
     text(x+20,278,19,"Player");text(x+298,278,19,"Frags");
     text(x+393,278,19,"Deaths");if(network) text(x+508,278,19,"Ping");
     for(int i=0;i<count;++i) {

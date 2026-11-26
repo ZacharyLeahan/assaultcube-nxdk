@@ -1,8 +1,9 @@
 #include "geometry.h"
 #include <math.h>
+extern const MatchPoint second_prop_triangles[];
 
 typedef struct { float low[3],high[3]; unsigned first,count; } PropMesh;
-#include "generated/prop_bounds.h"
+#include "generated/rotation/prop_bounds.h"
 
 static MatchPoint cross(MatchPoint a,MatchPoint b) {
     return (MatchPoint){a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};
@@ -13,7 +14,7 @@ float prop_depth(MatchPoint origin,MatchPoint direction,float depth) {
     const float o[]={origin.x,origin.y,origin.z},d[]={direction.x,direction.y,direction.z};
     float inverse[3];
     for (int axis=0;axis<3;++axis) inverse[axis]=d[axis]!=0?1/d[axis]:0;
-    for (unsigned i=0;i<sizeof(props)/sizeof(props[0]);++i) {
+    for (unsigned i=0;i<props_count;++i) {
         const PropMesh *mesh=props+i;
         float near=0,far=depth;
         for (int axis=0;axis<3;++axis) {
@@ -30,7 +31,7 @@ float prop_depth(MatchPoint origin,MatchPoint direction,float depth) {
         }
         if (near>far) continue;
         for (unsigned j=0;j<mesh->count;j+=3) {
-            const MatchPoint *v=prop_triangles+mesh->first+j;
+            const MatchPoint *v=(active_map ? second_prop_triangles : prop_triangles)+mesh->first+j;
             MatchPoint ab={v[1].x-v->x,v[1].y-v->y,v[1].z-v->z};
             MatchPoint ac={v[2].x-v->x,v[2].y-v->y,v[2].z-v->z};
             MatchPoint normal=cross(direction,ac);

@@ -1,4 +1,5 @@
 #include "match.h"
+#include "map_rotation.h"
 #include "lan/lan.h"
 #include "geometry.h"
 #include "grenade.h"
@@ -42,12 +43,12 @@ MatchWeapon view_weapon(int gun) {
     }
 }
 struct ItemLocation { int x, y, height_tenths, kind, entity; };
-#include "generated/starts.h"
-#include "generated/items.h"
-#include "generated/water.h"
+#include "generated/rotation/starts.h"
+#include "generated/rotation/items.h"
+#include "generated/rotation/water.h"
 #include "generated/bot_head.h"
-constexpr int start_count = sizeof(starts)/sizeof(starts[0]);
-constexpr int item_count = sizeof(locations)/sizeof(locations[0]);
+#define start_count ((int)starts_count)
+#define map_item_count ((int)locations_count)
 constexpr unsigned duration = 90000;
 constexpr unsigned bot_match_duration=15*60*1000;
 bool stock_round,respawn_trigger,request_respawn;
@@ -123,13 +124,13 @@ bool hunting;
 unsigned hunt_after,patrol_retry,check_progress,recover_until;
 float progress_x,progress_y,recover_x,recover_y;
 int progress_item;
-unsigned skip_supply_until[item_count];
+unsigned skip_supply_until[locations_capacity];
 int supply_index=-1;
 unsigned next_supply_check;
-bool lan_item_visible[item_count];
-unsigned lan_retry_at[item_count];
+bool lan_item_visible[locations_capacity];
+unsigned lan_retry_at[locations_capacity];
 MatchSound lan_pickup_sound,lan_pain_sound,lan_actor_voice;
-unsigned unavailable_until[item_count], random_state, aim_state;
+unsigned unavailable_until[locations_capacity], random_state, aim_state;
 int spawn_cycle=-1, initial_spawn_cycles=2;
 unsigned spawn_seed;
 LanPose remote_pose;
@@ -179,7 +180,7 @@ constexpr NetworkSound network_effects[]={
 PositionalSound air_sound,impact_sound,lan_air,lan_impact;
 ShotLine bot_line;
 bool was_crouching;
-ItemView item_views[item_count];
+ItemView item_views[locations_capacity];
 // An SMG and rifle can fire at most 209 rounds in the 10-second decal lifetime.
 BulletMark marks[MARK_CAPACITY];
 unsigned first_mark, mark_count;
@@ -449,6 +450,12 @@ void begin(MatchPhase initial) {
         spawn_cycle=-1;
         spawn(player,next_ffa_start(4,nullptr),0);
         spawn(bot,next_ffa_start(4,&player),0);
+        return;
+    }
+    if (lan_match) {
+        // The server spawn message selects the first live player start.
+        spawn(player,0);
+        spawn(bot,0);
         return;
     }
     // Open in the same courtyard at two official free-for-all player starts.
@@ -743,7 +750,7 @@ void pickup(Fighter &f,int kind) {
 }
 int collect(Fighter &f) {
     if (f.respawn_at) return -1;
-    for (int i = 0; i < item_count; ++i) {
+    for (int i = 0; i < map_item_count; ++i) {
         const ItemLocation &p = locations[i];
         float dz=(&f==&player?feet_z:f.eye_height-PLAYER_EYE_HEIGHT)-ground(p.x,p.y)-p.height_tenths*.1f;
         float dx=f.x-p.x, dy=f.y-p.y;
@@ -1065,8 +1072,8 @@ int find_ammunition(bool sees,bool empty) {
     bool wants_clips=gun==GUN_PISTOL && bot.state.ammo[GUN_PISTOL]<=6;
     if (!stock_round && !wants_primary && !wants_clips) return -1;
     if (stock_round && sees && distance(bot.x,bot.y,player.x,player.y)<8) return -1;
-    float scores[item_count]={};
-    for (int i=0;i<item_count;++i) {
+    float scores[locations_capacity]={};
+    for (int i=0;i<map_item_count;++i) {
         const ItemLocation &p=locations[i];
         if (unavailable_until[i]>clock_ms) continue;
         if(stock_round) {
@@ -1086,7 +1093,7 @@ int find_ammunition(bool sees,bool empty) {
     }
     for (;;) {
         int best=-1;
-        for (int i=0;i<item_count;++i)
+        for (int i=0;i<map_item_count;++i)
             if (scores[i]>0 && (best<0 || scores[i]>scores[best])) best=i;
         if (best<0) return -1;
         const ItemLocation &p=locations[best];
@@ -1567,7 +1574,7 @@ void match_lan_reset_items(void) {
     lan_pickup_sound=SILENT;
 }
 int match_lan_item(int entity,int visible,int picked_by_us) {
-    for (int i=0;i<item_count;++i) if (locations[i].entity==entity) {
+    for (int i=0;i<map_item_count;++i) if (locations[i].entity==entity) {
         bool awarded=lan_item_visible[i] && picked_by_us && lan_match && !player.respawn_at;
         if (awarded) {
             pickup(player,locations[i].kind);
@@ -2198,7 +2205,7 @@ void match_view(MatchView *v) {
     unsigned end_ms=lan_match?lan_end_ms:stock_round?bot_match_duration:duration;
     v->seconds = clock_ms >= end_ms ? 0 : (end_ms-clock_ms+999)/1000;
     v->items = item_views; v->item_count = 0;
-    for (int i = 0; i < item_count; ++i) if (lan_match ? lan_item_visible[i] : clock_ms >= unavailable_until[i]) {
+    for (int i = 0; i < map_item_count; ++i) if (lan_match ? lan_item_visible[i] : clock_ms >= unavailable_until[i]) {
         const ItemLocation &p = locations[i];
         int icon = p.kind-I_CLIPS;
         item_views[v->item_count++] = {p.x,p.y,icon,ground(p.x,p.y)+p.height_tenths*.1f};

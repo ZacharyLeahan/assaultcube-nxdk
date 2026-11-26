@@ -1,8 +1,11 @@
+#include "map_rotation.h"
 #include "shot_light.h"
 #include <math.h>
 #include <string.h>
 
 extern const uint8_t cell_light[MAP][MAP][3];
+extern const uint8_t second_cell_light[MAP][MAP][3];
+#define cell_light (active_map ? second_cell_light : cell_light)
 static uint8_t grid[MAP][MAP][4];
 enum { SOURCE_CAPACITY=2+2*8 };
 typedef struct { int x,y,reach,scale; int rgb[3]; } LightSource;

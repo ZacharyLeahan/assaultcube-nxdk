@@ -1,10 +1,15 @@
+#include "map_rotation.h"
 #include "match.h"
 #include "navigation.h"
 #include <math.h>
 #include <string.h>
 
 extern const Cube world[MAP][MAP];
+extern const Cube second_world[MAP][MAP];
+#define world (active_map ? second_world : world)
 extern const uint8_t deltas[MAP*MAP];
+extern const uint8_t second_deltas[MAP*MAP];
+#define deltas (active_map ? second_deltas : deltas)
 const Cube *map_cube(int x, int y) {
     static const Cube outside = {0};
     return (unsigned)x < MAP && (unsigned)y < MAP ? &world[y][x] : &outside;
@@ -17,10 +22,10 @@ typedef struct {
     int8_t nx,ny,solid,inner_floor,inner_ceil,outer_floor,outer_ceil;
     uint8_t wall,inner_roof,outer_roof;
 } MapCorner;
-#include "generated/corners.h"
+#include "generated/rotation/corners.h"
 
 static const MapCorner *corner_at(int x,int y) {
-    unsigned key=y*MAP+x,lo=0,hi=sizeof(corners)/sizeof(corners[0]);
+    unsigned key=y*MAP+x,lo=0,hi=corners_count;
     while (lo<hi) {
         unsigned mid=(lo+hi)/2;
         if (corners[mid].index<key) lo=mid+1;
@@ -38,10 +43,10 @@ float map_floor(const Cube *c) { return c->kind==2 ? c->floor-height_delta(c) : 
 static float map_ceiling(const Cube *c) { return c->kind==3 ? c->ceil+height_delta(c) : c->ceil; }
 
 typedef struct { short x,y,offset,half_x,half_y,height,shape; } MapClip;
-#include "generated/clips.h"
+#include "generated/rotation/clips.h"
 
 static void clip_space(float x,float y,float feet,float radius,float *floor,float *ceiling) {
-    for (unsigned i=0;i<sizeof(clips)/sizeof(clips[0]);++i) {
+    for (unsigned i=0;i<clips_count;++i) {
         const MapClip *clip=&clips[i];
         float dx=x-clip->x,dy=y-clip->y;
         float w=clip->half_x*.2f,h=clip->half_y*.2f;
@@ -57,9 +62,9 @@ static void clip_space(float x,float y,float feet,float radius,float *floor,floa
     }
 }
 
-#include "generated/ladders.h"
+#include "generated/rotation/ladders.h"
 int ladder_space(float x,float y,float feet,float *top) {
-    for (unsigned i=0;i<sizeof(ladders)/sizeof(ladders[0]);++i) {
+    for (unsigned i=0;i<ladders_count;++i) {
         const short *p=ladders[i];
         float dx=x-p[0],dy=y-p[1],end=map_cube(p[0],p[1])->floor+p[2];
         if (dx*dx+dy*dy<2.25f && feet<=end) { *top=end; return 1; }

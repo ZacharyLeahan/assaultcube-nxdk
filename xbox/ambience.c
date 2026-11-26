@@ -1,12 +1,28 @@
+#include <string.h>
 #include "ambience.h"
 #include <math.h>
 
 typedef struct { unsigned offset,frames,channels; } AmbientClip;
 typedef struct { int x,y,z,slot,outer,inner,volume; } SoundEmitter;
-#include "generated/ambience.h"
-extern const unsigned char ambience[];
-enum { EMITTER_COUNT=sizeof(emitters)/sizeof(emitters[0]) };
-static struct { unsigned cursor; int left,right,playing; } voices[EMITTER_COUNT];
+#include "generated/rotation/ambience.h"
+#ifdef AC_HOST_TEST
+extern const unsigned char ambience[], second_ambience[];
+#define samples (active_map ? second_ambience : ambience)
+#else
+#include "map_data.h"
+#include <stdlib.h>
+static unsigned char *samples;
+int ambience_load(void) {
+    static const struct { unsigned offset, length; } banks[] = {
+#include "generated/rotation/audio.inc"
+    };
+    free(samples);
+    samples=malloc(banks[active_map].length);
+    return samples && map_data_read(banks[active_map].offset,samples,banks[active_map].length);
+}
+#endif
+#define EMITTER_COUNT emitters_count
+static struct { unsigned cursor; int left,right,playing; } voices[emitters_capacity];
 
 void ambience_update(float x,float y,float z,float yaw) {
     for (unsigned i=0;i<EMITTER_COUNT;++i) {
@@ -45,7 +61,7 @@ void ambience_mix(int (*mix)[2],unsigned frames) {
         if (!voices[i].playing) continue;
         const AmbientClip *clip=ambient_clips+emitters[i].slot;
         unsigned cursor=voices[i].cursor;
-        const unsigned char *base=ambience+clip->offset;
+        const unsigned char *base=samples+clip->offset;
         for (unsigned j=0;j<frames;++j) {
             const unsigned char *p=base+cursor*clip->channels;
             mix[j][0]+=(decoded[p[0]]*voices[i].left)/256;
@@ -64,12 +80,12 @@ void ambience_listener(int underwater,int ringing) {
     for(unsigned i=0;i<2;++i) if(!listener[i].active) listener[i].phase=0;
 }
 void ambience_listener_mix(int (*mix)[2],unsigned frames) {
-    static const unsigned clip_index[]={UNDERWATER_CLIP,TINNITUS_CLIP};
+    const unsigned clip_index[]={UNDERWATER_CLIP,TINNITUS_CLIP};
     // OpenAL pitches the underwater loop to 0.65 and ringing to 1.9.
     static const unsigned step[]={13,38},gain[]={100,2};
     for(unsigned i=0;i<2;++i) if(listener[i].active) {
         const AmbientClip *clip=&ambient_clips[clip_index[i]];
-        const unsigned char *base=ambience+clip->offset;
+        const unsigned char *base=samples+clip->offset;
         unsigned phase=listener[i].phase;
         for(unsigned j=0;j<frames;++j) {
             unsigned index=phase/20,frac=phase%20;
@@ -81,4 +97,9 @@ void ambience_listener_mix(int (*mix)[2],unsigned frames) {
         }
         listener[i].phase=phase;
     }
+}
+
+void ambience_reset(void) {
+    memset(voices,0,sizeof(voices));
+    memset(listener,0,sizeof(listener));
 }

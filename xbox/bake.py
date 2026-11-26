@@ -82,7 +82,7 @@ def bake_names():
                                      ",\n".join(pool) + "\n};\n")
 
 
-def bake():
+def bake(map_name):
     bake_names()
     skills=(ROOT.parent/"bot/bot_skill.cfg").read_text()
     profiles=[]
@@ -98,10 +98,10 @@ def bake():
         fields.append(f'{math.cos(math.radians(float(values["field_of_view"])/2)):.9f}f')
         profiles.append("{"+",".join(map(str,fields))+"}")
     (OUT/"bot_skill.h").write_text("static const BotSkill skills[]={"+",".join(profiles)+"};\n")
-    data = gzip.decompress((PKG / "maps/official/ac_desert.cgz").read_bytes())
+    data = gzip.decompress((PKG / "maps/official" / (map_name + ".cgz")).read_bytes())
     magic, version, offset, factor, count = struct.unpack_from("<4s4i", data)
     if (magic, version, factor) != (b"ACMP", 10, 8):
-        raise ValueError("Expected the bundled v10 ac_desert map")
+        raise ValueError("Expected a v10 AssaultCube map with size factor 8")
     config = data[980:offset]
     names = re.findall(rb'^texture 0 "([^"]+)"', config, re.M)
     starts = []
@@ -120,7 +120,7 @@ def bake():
         elif kind == 15:
             half_x,half_y,height,_,tilt,shape=struct.unpack_from("<BBBh bB",data,offset+16*i+9)
             if tilt or shape not in (0,3):
-                raise ValueError("Unsupported ac_desert clip shape")
+                raise ValueError("Unsupported clip shape")
             clips.append((x,y,yaw,half_x,half_y,height,shape))
     pos = offset + 16*count
     cells = bytearray()
@@ -170,7 +170,8 @@ def bake():
     (OUT / "items.h").write_text("static const ItemLocation locations[] = {\n" +
         "".join(f"    {{{x}, {y}, {height}, {kind}, {entity}}},\n" for x, y, height, kind, entity in pickups) + "};\n")
     from bake_waypoints import bake_waypoints
-    bake_waypoints(ROOT.parent / "bot/waypoints/ac_desert.wpt", OUT / "waypoints.h", pickups, cells)
+    if map_name == "ac_desert":  # Offline bots currently run on the original duel map.
+        bake_waypoints(ROOT.parent / "bot/waypoints" / (map_name + ".wpt"), OUT / "waypoints.h", pickups, cells)
     from bake_corners import map_corners
     corners = map_corners(cells,deltas)
     records = []
@@ -207,4 +208,11 @@ def bake():
 
 
 if __name__ == "__main__":
-    bake()
+    from bake_rotation import build_rotation
+    for map_name in ("ac_desert", "ac_desert2"):
+        OUT = ROOT / "generated"
+        if map_name != "ac_desert":
+            OUT = OUT / map_name
+        OUT.mkdir(exist_ok=True)
+        bake(map_name)
+    build_rotation(ROOT / "generated", PKG)
