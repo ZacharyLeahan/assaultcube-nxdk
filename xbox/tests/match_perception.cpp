@@ -322,7 +322,7 @@ extern "C" void test_bot_ammunition(void) {
     bot.eye_height=body_floor(bot.x,bot.y)+PLAYER_EYE_HEIGHT;
     bot.state.mag[GUN_ASSAULT]=bot.state.ammo[GUN_ASSAULT]=0;
     bot.state.mag[GUN_PISTOL]=bot.state.ammo[GUN_PISTOL]=0;
-    for (int i=0;i<item_count;++i) unavailable_until[i]=duration;
+    for (int i=0;i<map_item_count;++i) unavailable_until[i]=duration;
     assert(find_ammunition(false,true)==-1);
     unavailable_until[box]=0;
     assert(find_ammunition(false,true)==box);
@@ -681,6 +681,19 @@ extern "C" void test_lan_ffa_starts(void) {
     assert(phase==INTERMISSION && player.frags==4);
     match_lan_map(92);
     assert(phase==PLAYING && player.frags==0 && hide_bot && spawn_cycle==-1);
+    // ac_desert2 has only twelve FFA starts. The offline courtyard indices
+    // (17 and 18) must never be used to initialize this LAN round.
+    assert(bundled_map_index("ac_desert2")==1 && bundled_map_index("unknown")==-1);
+    active_map=1;
+    match_lan_map(93);
+    match_lan_spawn(100,0,GUN_ASSAULT,GUN_ASSAULT,ammo,mag);
+    assert(start_count==12 && player.x==142 && player.y==164);
+    assert(!map_solid(map_cube(142,164)) && player.state.health==100);
+    match_lan_score(1,1);
+    active_map=0;
+    match_lan_map(94);
+    match_lan_spawn(100,0,GUN_ASSAULT,GUN_ASSAULT,ammo,mag);
+    assert(player.x==starts[3][0] && player.y==starts[3][1] && player.frags==0);
     match_lan_stop();
 }
 
@@ -777,8 +790,8 @@ extern "C" void test_lan_stance(void) {
 extern "C" void test_grenade_pickups(void) {
     match_prepare();begin(PLAYING);
     int index=0;
-    while(index<item_count && locations[index].kind!=I_GRENADE) ++index;
-    assert(index<item_count);
+    while(index<map_item_count && locations[index].kind!=I_GRENADE) ++index;
+    assert(index<map_item_count);
     const ItemLocation &p=locations[index];
     player.x=p.x;player.y=p.y;feet_z=ground(p.x,p.y)+p.height_tenths*.1f;
     player.state.mag[GUN_GRENADE]=0;
@@ -803,8 +816,8 @@ extern "C" void test_akimbo(void) {
     match_lan_spawn(100,0,GUN_ASSAULT,GUN_ASSAULT,ammo,mag);
     finish_spawn_draw();
     int index=0;
-    while(index<item_count && locations[index].kind!=I_AKIMBO) ++index;
-    assert(index<item_count);
+    while(index<map_item_count && locations[index].kind!=I_AKIMBO) ++index;
+    assert(index<map_item_count);
     int entity=locations[index].entity;
     match_lan_item(entity,true,false);
     assert(match_lan_item(entity,false,true));
