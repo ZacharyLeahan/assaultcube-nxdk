@@ -7,7 +7,7 @@ Play a two-player deathmatch on a stock Windows AssaultCube 1.3.0.2 server. Conn
 3. Allow the server on your private network if Windows Firewall prompts. Discovery uses UDP 28762, gameplay uses 28763, and server information uses 28764.
 4. Launch the [Xbox XBE](https://github.com/ZacharyLeahan/assaultcube-nxdk/releases/download/xbox-prototype-3/default.xbe). Press **A** for **Join LAN Game**, select **ac_desert-LAN** with the D-pad, and press **A** again. The list refreshes automatically. **B** goes back and **Start** plays the offline bot match.
 
-The development build also plays stock `ac_desert2` deathmatch. Use the `maprot.cfg` from this checkout in the Windows host's `XboxLAN` folder to let the server rotate between the two maps at intermission. Both players stay in the same session. Prototype 3 supports `ac_desert` only.
+The development build supports deathmatch on `ac_desert`, `ac_desert2`, `ac_snow`, and `ac_douze`. Copy this checkout's [maprot.cfg](maprot.cfg) over `XboxLAN/maprot.cfg` and restart the Windows host. The stock server chooses the next map at intermission. Use the development XBE for this rotation. The Prototype 3 download supports `ac_desert` only.
 
 For direct connection on the default port, put the PC's LAN IPv4 address on the first line of `lan-server.txt` beside the XBE. Remove that file to start at the normal ready screen.
 

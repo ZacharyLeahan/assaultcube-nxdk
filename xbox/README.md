@@ -53,7 +53,7 @@ The Xbox selects 1280x720 at 60 Hz when enabled in the console video settings an
 
 ## Build and run
 
-From the repository root, install the Python asset-baking dependencies and bake the two LAN maps, character poses, textures, pickups, and sounds from the bundled game data.
+From the repository root, install the Python asset-baking dependencies and bake the four LAN maps, character poses, textures, pickups, and sounds from the bundled game data.
 
 ```sh
 git submodule update --init xbox/third_party/pbgl
@@ -67,7 +67,7 @@ In an activated nxdk shell with SDL2, pbkit, C++ support and the XISO tools, run
 make -C xbox -j4
 ```
 
-Copy `xbox/bin/default.xbe` into its own Games folder on a homebrew-capable original Xbox. With XBMC's FTP server, you can launch it directly by sending `SITE RunXBE F:\Games\AssaultCube\default.xbe` using the installed path. The executable includes both LAN maps. The renderer reads textures from the XBE as needed and loads the active map's ambient audio when the server changes maps. The build also produces `xbox/assaultcube.iso`. Original asset credits and licenses remain in the map and packages directories.
+Copy `xbox/bin/default.xbe` into its own Games folder on a homebrew-capable original Xbox. With XBMC's FTP server, you can launch it directly by sending `SITE RunXBE F:\Games\AssaultCube\default.xbe` using the installed path. The executable includes all four LAN maps. On each map change the Xbox reads the new level's geometry, collision, lighting, textures, and ambient audio from the XBE. The build also produces `xbox/assaultcube.iso`. Original asset credits and licenses remain in the map and packages directories.
 
 ### Debug a duel in xbased
 
