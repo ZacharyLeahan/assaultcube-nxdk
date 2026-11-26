@@ -1,3 +1,5 @@
+#include "../map_data.h"
+#include "../level_assets.h"
 #include "../match.h"
 #include "../geometry.h"
 #include "../navigation.h"
@@ -54,7 +56,6 @@ static void test_heightfield_impact(void) {
 }
 
 static void test_shot_light(void) {
-    extern const uint8_t cell_light[MAP][MAP][3];
     MatchView v={.px=129,.py=132,.player_light=50};
     LightPatch dirty[MAX_DIRTY_LIGHTS];
     shot_light_init();
@@ -729,6 +730,7 @@ void test_bot_ammunition(void);
 void test_wall_impact_lifetime(void);
 
 int main(void) {
+    assert(map_data_open() && level_assets_load() && ambience_load());
     test_lan_sidearm();
     test_lan_knife();
     test_lan_hitpush();

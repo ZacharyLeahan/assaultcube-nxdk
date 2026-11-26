@@ -5,10 +5,6 @@
 typedef struct { unsigned offset,frames,channels; } AmbientClip;
 typedef struct { int x,y,z,slot,outer,inner,volume; } SoundEmitter;
 #include "generated/rotation/ambience.h"
-#ifdef AC_HOST_TEST
-extern const unsigned char ambience[], second_ambience[];
-#define samples (active_map ? second_ambience : ambience)
-#else
 #include "map_data.h"
 #include <stdlib.h>
 static unsigned char *samples;
@@ -20,7 +16,6 @@ int ambience_load(void) {
     samples=malloc(banks[active_map].length);
     return samples && map_data_read(banks[active_map].offset,samples,banks[active_map].length);
 }
-#endif
 #define EMITTER_COUNT emitters_count
 static struct { unsigned cursor; int left,right,playing; } voices[emitters_capacity];
 

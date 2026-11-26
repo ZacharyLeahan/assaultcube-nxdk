@@ -1,6 +1,8 @@
+#include "../level_assets.h"
 // Test the live bot at controlled positions on a flat, open part of ac_desert.
 #include "../match.cpp"
 #include <cassert>
+#include <initializer_list>
 
 static void place_target(float degrees,float range,float dz=0) {
     player.x=bot.x+range*cosf(degrees*radians);
@@ -685,12 +687,32 @@ extern "C" void test_lan_ffa_starts(void) {
     // (17 and 18) must never be used to initialize this LAN round.
     assert(bundled_map_index("ac_desert2")==1 && bundled_map_index("unknown")==-1);
     active_map=1;
+    assert(level_assets_load());
     match_lan_map(93);
     match_lan_spawn(100,0,GUN_ASSAULT,GUN_ASSAULT,ammo,mag);
     assert(start_count==12 && player.x==142 && player.y==164);
     assert(!map_solid(map_cube(142,164)) && player.state.health==100);
     match_lan_score(1,1);
+    for (const char *name : {"ac_snow", "ac_douze"}) {
+        int index=bundled_map_index(name);
+        assert(index>=0);
+        active_map=index;
+        assert(level_assets_load());
+        match_lan_map(93);
+        match_lan_spawn(100,0,GUN_ASSAULT,GUN_ASSAULT,ammo,mag);
+        assert(player.x==starts[3][0] && player.y==starts[3][1]);
+        assert(!map_solid(map_cube((int)player.x,(int)player.y)));
+        if (!strcmp(name,"ac_snow")) {
+            float floor, ceiling, grenade_floor;
+            float base=map_cube(40,143)->floor;
+            body_space(40.7f,143,base,&floor,&ceiling);
+            grenade_space(40.7f,143,base,&grenade_floor,&ceiling);
+            assert(floor==base+3 && grenade_floor<floor);
+        }
+        if (active_map==3) assert(map_solid(map_cube(140,100)));
+    }
     active_map=0;
+    assert(level_assets_load());
     match_lan_map(94);
     match_lan_spawn(100,0,GUN_ASSAULT,GUN_ASSAULT,ammo,mag);
     assert(player.x==starts[3][0] && player.y==starts[3][1] && player.frags==0);

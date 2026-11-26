@@ -1,12 +1,19 @@
 #include "map_data.h"
 #include <stdio.h>
 #include <string.h>
+#ifndef AC_HOST_TEST
 #include <xboxkrnl/xboxkrnl.h>
+#endif
 
 static FILE *asset_file;
 static long asset_base;
 static unsigned asset_length;
 int map_data_open(void) {
+#ifdef AC_HOST_TEST
+    asset_file=fopen("generated/rotation/map_data.bin","rb");
+    if (!asset_file || fseek(asset_file,0,SEEK_END)) return 0;
+    asset_length=(unsigned)ftell(asset_file);
+#else
     char path[512];
     if (XeImageFileName->Length >= sizeof(path)) return 0;
     memcpy(path,XeImageFileName->Buffer,XeImageFileName->Length);
@@ -23,6 +30,7 @@ int map_data_open(void) {
     if (end<0) return 0;
     asset_length=trailer.length;
     asset_base=end-(long)trailer.length;
+#endif
     return 1;
 }
 

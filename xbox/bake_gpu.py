@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image
 
 
-def bake_gpu(out, packages, names, cells, deltas, entities, model_slots, lighting, corners, water_surface, water_rgba):
+def bake_gpu(out, packages, sky, names, cells, deltas, entities, model_slots, lighting, corners, water_surface, water_rgba):
     blob = bytearray()
     textures, batches, symbols = [], [], []
     vertices = bytearray()
@@ -191,7 +191,7 @@ def bake_gpu(out, packages, names, cells, deltas, entities, model_slots, lightin
 
     mark("SKY_TEX",len(textures))
     for side in ("ft","rt","bk","lf","up","dn"):
-        texture(Image.open(packages/f"textures/skymaps/makke/sand_{side}.jpg"),(256,256),False)
+        texture(Image.open(packages/f"textures/skymaps/{sky}_{side}.jpg"),(256,256),False)
 
     model_textures={}
     def model_skin(path,size):

@@ -1,6 +1,6 @@
 #include "geometry.h"
 #include <math.h>
-extern const MatchPoint second_prop_triangles[];
+#include "level_assets.h"
 
 typedef struct { float low[3],high[3]; unsigned first,count; } PropMesh;
 #include "generated/rotation/prop_bounds.h"
@@ -31,7 +31,7 @@ float prop_depth(MatchPoint origin,MatchPoint direction,float depth) {
         }
         if (near>far) continue;
         for (unsigned j=0;j<mesh->count;j+=3) {
-            const MatchPoint *v=(active_map ? second_prop_triangles : prop_triangles)+mesh->first+j;
+            const MatchPoint *v=prop_triangles+mesh->first+j;
             MatchPoint ab={v[1].x-v->x,v[1].y-v->y,v[1].z-v->z};
             MatchPoint ac={v[2].x-v->x,v[2].y-v->y,v[2].z-v->z};
             MatchPoint normal=cross(direction,ac);

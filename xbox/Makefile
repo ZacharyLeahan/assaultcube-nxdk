@@ -5,7 +5,7 @@ NXDK_SDL = y
 NXDK_CXX = y
 NXDK_CXXFLAGS += -O2 -Wall -fno-rtti
 NXDK_DIR ?= $(CURDIR)/../../nxdk
-SRCS = $(addprefix $(CURDIR)/,platform_nxdk.c ambience.c controllers.c map_rotation.c map_data.c match.cpp bot_route.cpp grenade.cpp navigation.c shot_light.c prop_depth.c gpu_render.c assets.s)
+SRCS = $(addprefix $(CURDIR)/,platform_nxdk.c ambience.c controllers.c map_rotation.c map_data.c level_assets.c match.cpp bot_route.cpp grenade.cpp navigation.c shot_light.c prop_depth.c gpu_render.c assets.s)
 NXDK_CFLAGS += -O2 -Wall
 SDL_AUDIO_DIR := $(NXDK_DIR)/lib/sdl/SDL2/src/audio/xbox
 SDL_AUDIO_SOURCE := $(SDL_AUDIO_DIR)/SDL_xboxaudio.c
@@ -34,7 +34,7 @@ $(CURDIR)/generated/xbox_audio.c: $(SDL_AUDIO_SOURCE) Makefile
 	@sed 's/_this->spec.samples = SAMPLE_FRAME_COUNT;/\/\* AssaultCube: keep the requested SDL buffer size. \*\//' "$<" > "$@"
 
 # bake.py also regenerates the binary assets referenced by assets.s.
-$(CURDIR)/assets.obj: $(wildcard generated/*.bin generated/ac_desert2/*.bin generated/rotation/*.bin)
+$(CURDIR)/assets.obj: $(wildcard generated/*.bin)
 
 $(CURDIR)/gpu_render.obj: generated/gpu.h generated/water.h
 $(addprefix $(CURDIR)/,gpu_render.obj shot_light.obj): shot_light.h
@@ -74,7 +74,7 @@ $(CURDIR)/generated/lan/%.c: $(ENET_DIR)/%.c
 
 $(ENET_SRC:.c=.obj): NXDK_CFLAGS += -include $(CURDIR)/lan/enet_platform.h
 
-$(addprefix $(CURDIR)/,map_rotation.obj match.obj navigation.obj shot_light.obj ambience.obj grenade.obj prop_depth.obj gpu_render.obj): $(wildcard generated/rotation/*.h generated/rotation/*.inc) map_rotation.h
+$(addprefix $(CURDIR)/,map_rotation.obj level_assets.obj match.obj navigation.obj shot_light.obj ambience.obj grenade.obj prop_depth.obj gpu_render.obj): $(wildcard generated/rotation/*.h generated/rotation/*.inc) map_rotation.h
 
 $(OUTPUT_DIR)/default.xbe: generated/rotation/map_data.bin pack_xbe.py
 # Target-specific tool wrapper preserves nxdk's standard XBE and ISO recipes.

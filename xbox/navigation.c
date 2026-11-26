@@ -4,12 +4,7 @@
 #include <math.h>
 #include <string.h>
 
-extern const Cube world[MAP][MAP];
-extern const Cube second_world[MAP][MAP];
-#define world (active_map ? second_world : world)
-extern const uint8_t deltas[MAP*MAP];
-extern const uint8_t second_deltas[MAP*MAP];
-#define deltas (active_map ? second_deltas : deltas)
+#include "level_assets.h"
 const Cube *map_cube(int x, int y) {
     static const Cube outside = {0};
     return (unsigned)x < MAP && (unsigned)y < MAP ? &world[y][x] : &outside;
@@ -42,12 +37,13 @@ static float height_delta(const Cube *c) {
 float map_floor(const Cube *c) { return c->kind==2 ? c->floor-height_delta(c) : c->floor; }
 static float map_ceiling(const Cube *c) { return c->kind==3 ? c->ceil+height_delta(c) : c->ceil; }
 
-typedef struct { short x,y,offset,half_x,half_y,height,shape; } MapClip;
+typedef struct { short x,y,offset,half_x,half_y,height,shape,mask; } MapClip;
 #include "generated/rotation/clips.h"
 
-static void clip_space(float x,float y,float feet,float radius,float *floor,float *ceiling) {
+static void clip_space(float x,float y,float feet,float radius,unsigned mask,float *floor,float *ceiling) {
     for (unsigned i=0;i<clips_count;++i) {
         const MapClip *clip=&clips[i];
+        if (!(clip->mask & mask)) continue;
         float dx=x-clip->x,dy=y-clip->y;
         float w=clip->half_x*.2f,h=clip->half_y*.2f;
         if (clip->shape==3) {
@@ -94,7 +90,7 @@ static const MapCorner *body_bounds(float x,float y,float feet,float radius,unsi
         if (map_solid(c) || (c->tag&clipmask)) { *floor=127; *ceiling=-128; return NULL; }
         *floor=fmaxf(*floor,map_floor(c)); *ceiling=fminf(*ceiling,map_ceiling(c));
     }
-    clip_space(x,y,feet,radius,floor,ceiling);
+    clip_space(x,y,feet,radius,clipmask,floor,ceiling);
     return surface;
 }
 int grenade_space(float x,float y,float feet,float *floor,float *ceiling) {

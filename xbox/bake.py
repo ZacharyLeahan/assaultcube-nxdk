@@ -1,4 +1,4 @@
-"""Bake ac_desert and the bundled MD2 meshes into Xbox-ready data."""
+"""Bake stock AssaultCube maps and the bundled MD2 meshes into Xbox-ready data."""
 import gzip
 import json
 import math
@@ -100,8 +100,8 @@ def bake(map_name):
     (OUT/"bot_skill.h").write_text("static const BotSkill skills[]={"+",".join(profiles)+"};\n")
     data = gzip.decompress((PKG / "maps/official" / (map_name + ".cgz")).read_bytes())
     magic, version, offset, factor, count = struct.unpack_from("<4s4i", data)
-    if (magic, version, factor) != (b"ACMP", 10, 8):
-        raise ValueError("Expected a v10 AssaultCube map with size factor 8")
+    if (magic, version) != (b"ACMP", 10) or factor not in (7, 8):
+        raise ValueError("Expected a v10 AssaultCube map with size factor 7 or 8")
     config = data[980:offset]
     names = re.findall(rb'^texture 0 "([^"]+)"', config, re.M)
     starts = []
@@ -117,11 +117,11 @@ def bake(map_name):
             pickups.append((x, y, yaw, item_kinds[kind], i))
         elif kind == 12:
             ladders.append((x,y,yaw))  # attr1 is height above the cell floor
-        elif kind == 15:
+        elif kind in (15, 16):
             half_x,half_y,height,_,tilt,shape=struct.unpack_from("<BBBh bB",data,offset+16*i+9)
             if tilt or shape not in (0,3):
                 raise ValueError("Unsupported clip shape")
-            clips.append((x,y,yaw,half_x,half_y,height,shape))
+            clips.append((x,y,yaw,half_x,half_y,height,shape,128 if kind == 16 else 64))
     pos = offset + 16*count
     cells = bytearray()
     deltas = bytearray()
@@ -144,8 +144,17 @@ def bake(map_name):
             pos += 8
         else:
             raise ValueError(f"Unexpected cube type {kind}")
-    if len(cells) != 256*256*8 or not starts:
+    side = 1 << factor
+    if len(cells) != side*side*8 or not starts:
         raise ValueError("Invalid map geometry or missing player starts")
+    # Keep stock XY coordinates. Unused cells outside smaller maps are solid.
+    if side < 256:
+        grid = np.zeros((256, 256, 8), dtype=np.uint8)
+        grid[:side, :side] = np.frombuffer(cells, np.uint8).reshape(side, side, 8)
+        cells = grid.tobytes()
+        heights = np.zeros((256, 256), dtype=np.uint8)
+        heights[:side, :side] = np.frombuffer(deltas, np.uint8).reshape(side, side)
+        deltas = heights.tobytes()
     for index in (3, 4, 5, 6):
         if max(cells[index::8]) >= len(names):
             raise ValueError("Map references a missing texture")
@@ -191,7 +200,8 @@ def bake(map_name):
     lighting = model_lighting(cells, entities, *struct.unpack_from("<ii", data, 924))
     (OUT / "cell_light.bin").write_bytes(lighting.tobytes())
     model_slots=re.findall(rb'^mapmodel \d+ \d+ (-?\d+) [\d.]+ "([^"]+)"',config,re.M)
-    bake_gpu(OUT, PKG, names, cells, deltas, entities, model_slots, lighting, corners, surface, (r,g,b,a))
+    sky = re.search(rb'^loadsky "([^"]+)"', config, re.M)[1].decode()
+    bake_gpu(OUT, PKG, sky, names, cells, deltas, entities, model_slots, lighting, corners, surface, (r,g,b,a))
     sounds=("weapon/knife","weapon/auto","weapon/auto_reload","weapon/sub","weapon/sub_reload","weapon/shotgun","weapon/shotgun_reload","weapon/carbine","weapon/carbine_reload","weapon/sniper","weapon/sniper_reload","weapon/usp","weapon/pistol_reload","weapon/clip_empty",
             "misc/tick9","misc/tick11","weapon/pistol_akreload","weapon/grenade_pull","weapon/grenade_throw","weapon/grenade_bounce1","weapon/grenade_bounce2","weapon/grenade_exp",
             "weapon/ric1","weapon/ric2","weapon/ric3","weapon/waterimpact",
@@ -208,8 +218,8 @@ def bake(map_name):
 
 
 if __name__ == "__main__":
-    from bake_rotation import build_rotation
-    for map_name in ("ac_desert", "ac_desert2"):
+    from bake_rotation import MAPS, build_rotation
+    for map_name in MAPS:
         OUT = ROOT / "generated"
         if map_name != "ac_desert":
             OUT = OUT / map_name

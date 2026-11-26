@@ -1,3 +1,4 @@
+#include "level_assets.h"
 #include "map_data.h"
 #include "ambience.h"
 #include <hal/debug.h>
@@ -229,19 +230,20 @@ void gpu_unload_map(void) {
 
 int gpu_load_map(void) {
     int texture_index=-1;
-    if (!ambience_load()) return gpu_failure(__LINE__,-1);
+    if (!level_assets_load() || !ambience_load()) return gpu_failure(__LINE__,-1);
     select_weapon_art();select_world_weapons();
     resident[0]=0;resident[1]=4;
     shot_light_init();
     geometry = pbgl_alloc(VERTEX_BYTES);
     if (!geometry) return gpu_failure(__LINE__,texture_index);
-    extern const unsigned char gpu_geometry[],gpu_geometry_end[],second_gpu_geometry[],second_gpu_geometry_end[];
-    const unsigned char *packed=active_map?second_gpu_geometry:gpu_geometry;
-    const unsigned char *end=active_map?second_gpu_geometry_end:gpu_geometry_end;
+    unsigned packed_size=0;
+    void *packed=level_geometry_read(&packed_size);
     // Inflate in cached memory. NV2A geometry is write-combined and expensive
     // for the CPU to read back, including while generating light coordinates.
     Vertex *source=malloc(VERTEX_BYTES);
-    if(!source || !unpack_asset(packed,(uintptr_t)end-(uintptr_t)packed,source,VERTEX_BYTES)) {
+    int unpacked=source && packed && unpack_asset(packed,packed_size,source,VERTEX_BYTES);
+    free(packed);
+    if (!unpacked) {
         free(source);
         return gpu_failure(__LINE__,texture_index);
     }
