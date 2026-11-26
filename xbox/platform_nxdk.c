@@ -73,7 +73,7 @@ int platform_select_map(unsigned index) {
     if (!loaded) {
         gpu_unload_map();
         active_map=previous;
-        if (!gpu_load_map()) XLaunchXBE(NULL);
+        if (!index || !gpu_load_map()) XLaunchXBE(NULL);
     }
     if (audio_device) SDL_UnlockAudioDevice(audio_device);
     return loaded;

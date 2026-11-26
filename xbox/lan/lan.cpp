@@ -4,6 +4,7 @@
 #include <enet/enet.h>
 #include <nxdk/net.h>
 #include <SDL_thread.h>
+#include <SDL_timer.h>
 #include <SDL_atomic.h>
 #include <lwip/netif.h>
 #include <math.h>
@@ -104,6 +105,27 @@ struct Message {
     }
 };
 void command(int cmd) {Message m; m.word(cmd);m.transmit();}
+// The render thread can spend several seconds uploading a new map. Give ENet
+// exclusive ownership to this worker until the upload finishes. A null event
+// services acknowledgements and queues gameplay messages for the main thread.
+int service_map_load(void *context) {
+    auto *done=static_cast<SDL_atomic_t *>(context);
+    while (!SDL_AtomicGet(done)) {
+        enet_host_service(host,nullptr,0);
+        SDL_Delay(8);
+    }
+    return 0;
+}
+bool load_server_map(unsigned index) {
+    if (index==active_map) return true;
+    SDL_atomic_t done={};
+    SDL_Thread *worker=SDL_CreateThread(service_map_load,"LAN map load",&done);
+    if (!worker) return false;
+    bool loaded=platform_select_map(index)!=0;
+    SDL_AtomicSet(&done,1);
+    SDL_WaitThread(worker,nullptr);
+    return loaded;
+}
 void stop(const char *why) {
     snprintf(status,sizeof(status),"LAN: %s",why);
     if(peer) enet_peer_reset(peer);
@@ -171,7 +193,7 @@ void messages(Reader &r,unsigned now,int sender=-1) {
             int mode=r.integer();r.skip(3);
             int index=bundled_map_index(map);
             if(!r.valid || index<0 || mode!=GMODE_DEATHMATCH) {stop("requires a bundled deathmatch map");return;}
-            if(!platform_select_map(index)) {stop("map load failed");return;}
+            if(!load_server_map(index)) {stop("map load failed");return;}
             memset(grenade_ids,0,sizeof(grenade_ids));
             memset(deaths,0,sizeof(deaths));
             ready=joining=true;alive=remote_alive=intermission=false;
