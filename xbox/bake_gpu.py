@@ -1,5 +1,6 @@
 """Build GPU texture uploads and material batches from the original ac_desert assets."""
 from collections import defaultdict
+from io import BytesIO
 from pathlib import Path
 import re
 import struct
@@ -17,9 +18,9 @@ def bake_gpu(out, packages, sky, names, cells, deltas, entities, model_slots, li
     vertices = bytearray()
     vertex = struct.Struct("<5f4B")
 
-    def store_texture(raw, size, mip, indexed, grayscale=False):
+    def store_texture(raw, size, mip, encoding, grayscale=False):
         packed = zlib.compress(raw, 6)
-        textures.append((len(blob), len(packed), *size, int(mip), int(indexed), len(raw), int(grayscale)))
+        textures.append((len(blob), len(packed), *size, int(mip), int(encoding), len(raw), int(grayscale)))
         blob.extend(packed)
         return len(textures)-1
 
@@ -33,6 +34,21 @@ def bake_gpu(out, packages, sky, names, cells, deltas, entities, model_slots, li
         else:
             raw = image.tobytes()
         return store_texture(raw, size, mip, False, grayscale)
+
+    def world_texture(image, size, mip=True):
+        # Keep the original dimensions. Opaque surfaces can stay compressed in NV2A memory.
+        if image.convert("RGBA").getchannel("A").getextrema() != (255, 255):
+            return texture(image, size, mip)
+        level = image.convert("RGB").resize(size, Image.Resampling.LANCZOS)
+        blocks = bytearray()
+        while True:
+            encoded = BytesIO()
+            level.save(encoded, format="DDS", pixel_format="DXT1")
+            blocks.extend(encoded.getbuffer()[128:])  # Skip the legacy DDS header.
+            if not mip or level.size == (1, 1):
+                break
+            level = level.resize(tuple(max(1, n//2) for n in level.size), Image.Resampling.BOX)
+        return store_texture(blocks, size, mip, 2)
 
     def indexed_skin(path,size=None):
         with Image.open(path) as source:
@@ -64,7 +80,7 @@ def bake_gpu(out, packages, sky, names, cells, deltas, entities, model_slots, li
             # PC geometry repeats the original image at 32 texels per map unit.
             world_uv.append((32/width,32/height))
             size=tuple(max(4,1<<(n-1).bit_length()) for n in (width,height))
-            texture(image,size)
+            world_texture(image,size)
 
     def world_texcoord(tex,u,v):
         sx,sy=world_uv[tex]
@@ -191,7 +207,7 @@ def bake_gpu(out, packages, sky, names, cells, deltas, entities, model_slots, li
 
     mark("SKY_TEX",len(textures))
     for side in ("ft","rt","bk","lf","up","dn"):
-        texture(Image.open(packages/f"textures/skymaps/{sky}_{side}.jpg"),(256,256),False)
+        world_texture(Image.open(packages/f"textures/skymaps/{sky}_{side}.jpg"),(256,256),False)
 
     model_textures={}
     def model_skin(path,size):

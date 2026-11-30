@@ -56,28 +56,19 @@ The Xbox selects 1280x720 at 60 Hz when enabled in the console video settings an
 From the repository root, install the Python asset-baking dependencies and bake the four LAN maps, character poses, textures, pickups, and sounds from the bundled game data.
 
 ```sh
-git submodule update --init xbox/third_party/pbgl
-python -m pip install Pillow numpy soundfile
+python -m pip install "Pillow>=11.2.1" numpy soundfile
 python xbox/bake.py
 ```
 
-In an activated nxdk shell with SDL2, pbkit, C++ support and the XISO tools, run the following from the repository root.
+This branch uses [XODK](https://github.com/ZacharyLeahan/xodk). Use the [v0.1.2 SDK package](https://github.com/kooscode/xodk/releases/tag/v0.1.2) and LLVM 21.1.8, or build the fork at `a86bb6e` with `make sdk` and use its `build/sdk/xodk` directory. From the game repository root on Linux:
 
 ```sh
-make -C xbox -j4
+make -C xbox -j4 XODK_DIR=/absolute/path/to/xodk iso
 ```
 
-Copy `xbox/bin/default.xbe` into its own Games folder on a homebrew-capable original Xbox. With XBMC's FTP server, you can launch it directly by sending `SITE RunXBE F:\Games\AssaultCube\default.xbe` using the installed path. The executable includes all four LAN maps. On each map change the Xbox reads the new level's geometry, collision, lighting, textures, and ambient audio from the XBE. The build also produces `xbox/assaultcube.iso`. Original asset credits and licenses remain in the map and packages directories.
+Copy `xbox/build/xbox/default.xbe` into its own Games folder on a homebrew-capable Xbox. The XBE includes all four maps and their assets. XBMC can launch it over FTP with `SITE RunXBE F:\Games\AssaultCube\default.xbe`. For xemu, mount `xbox/build/AssaultCube.iso` as the DVD and press **Start** for the bot duel or **A** for LAN discovery.
 
-### Debug a duel in xbased
-
-On Windows, use a developer build of xbased with `XBASED_DEVCTL=ON` and the nxdk GPU clock and DMA render-target fixes. From the repository root, run this with Python 3.11+ and Pillow.
-
-```powershell
-python xbox/tests/xbased_duel.py C:/path/to/xbased.exe xbox/assaultcube.iso --map xbox/generated/assaultcube.map --profile 8
-```
-
-The test starts the one-bot duel at 720p, strafes, fires, pauses, and advances one display swap. With the matching linker map it checks that the guest entered the playing phase and recorded a shot. Each run gets a separate virtual disk and output directory under `xbox/.local/xbased`. Open `duel.png` to inspect the scene, `draws.json` for GPU state per draw, `threads.json` for guest registers, and `xbased.log` for the optional CPU profile. With the xbased debugger patch, `last-stats.json` also reports draw commands skipped before Vulkan. The nxdk link produces `xbox/generated/assaultcube.map` for resolving guest addresses from that build. Use the physical Xbox frame trace below to measure console frame pacing.
+xbased 1.2.15 and 1.2.25 stop during XODK startup on the unimplemented retail kernel function `RtlVsnprintf` (ordinal 363). The earlier nxdk build remains available in the published releases.
 
 ## Shared gameplay and platform code
 
@@ -85,12 +76,12 @@ The PC client, dedicated server, and Xbox match consume the same `playerstate` c
 
 | Xbox file | Responsibility |
 | --- | --- |
-| `platform_nxdk.c` | Xbox entry point, controller input, SDL audio mixing, video mode selection, and reboot |
+| `platform_xodk.c` | Xbox entry point, controller input, SDL audio mixing, video mode selection, and reboot |
 | `ambience.c` | Loop the map's ambient sounds and apply each source's volume and hearing radius |
 | `controllers.c` | Track attached SDL controller instances across USB disconnects and device-index changes |
 | `match.cpp` | Portable local duel, bot decisions, active weapons, item timers, respawns, and intermission |
 | `navigation.c` | Map collision, line of sight, and shortest walkable paths around obstacles |
-| `gpu_render.c` | NV2A world and model drawing, skybox, HUD, and vblank presentation through pbGL and pbkit |
+| `gpu_render.c` | NV2A world and model drawing, skybox, HUD, and vblank presentation through XODK OpenGL and SDL3 |
 | `bake.py`, `bake_gpu.py`, `bake_lighting.py`, `assets.s` | Import and embed the original map, lighting, models, textures, and sounds |
 
 The Xbox duel uses its own bot AI and movement code. The renderer includes the original map props, diagonal walls and ledges, and sloped floors and ceilings. The player can choose the rifle, SMG, carbine, sniper rifle or shotgun and carries the pistol and knife.
@@ -99,7 +90,7 @@ The Xbox duel uses its own bot AI and movement code. The renderer includes the o
 
 With baked assets and host C and C++ compilers on PATH, run `python xbox/tests/run.py`. Set `CC` and `CXX` to select the compilers. The regression uses the actual map and crosshair ray and player-cylinder intersection for the opening volley, then checks bot pursuit, frags, respawns, the score and time limits, and rematch reset.
 
-For the input regression, compile `controllers.c` and `tests/controllers.c` together with desktop SDL2 (2.0.14 or newer) and run the resulting executable with two free controller slots. It replaces a virtual gamepad between frames, discards queued device events, and checks Start on the replacement while the other pad stays open.
+For the input regression, compile `controllers.c` and `tests/controllers.c` together with desktop SDL3 and run the resulting executable with two free controller slots. It replaces a virtual gamepad between frames, discards queued device events, and checks Start on the replacement while the other pad stays open.
 
 On November 24, 2026, XBE SHA-256 prefix `583a61ed` booted on physical Xbox after FTP readback. Player-one KVM input scored the opening frag, reloaded the rifle from 10/40 to 20/30, switched to the pistol, and fired it. The bot respawned, pursued and killed the player, and won 3–1. Start reset the score to 0–0, health to 100, and the clock to 1:30. Both sticks changed the player view in the rematch. The short input sequence in `bot-match.json` exercises the opening burst, reload, and weapon switch using the ESP-KVM scenario runner. Use a live video stream to review its screenshots.
 
@@ -136,7 +127,7 @@ With the animated bot and PC weapon camera (commit `c945d2d01`), two 720p runs g
 
 In the pixel-checked run the 58% steps took 12.2–27.4 ms. Both revised captures presented 720 frames over 719 consecutive refresh intervals. The regular play XBE was `78a266fb`. The right stick uses a 12% circular deadzone. The game reserves time for a slow recent frame and samples the pad later when the GPU has headroom.
 
-To reproduce, build with `make -C xbox AIM_TRACE=1` and place `frame-trace.on` alongside the XBE on the HDD. From the ready screen, start the duel with a rifle burst. Alternate horizontal right-stick reports of ±19000 and ±5000 with neutral gaps. Keep the game running for at least 16 seconds after the first stick pulse. Retrieve `aim-usb.bin`, `frame-trace.bin` and `input-times.bin` from the title directory, then run:
+To reproduce this historical USB timing measurement on the nxdk branch, build with `make -C xbox AIM_TRACE=1` and place `frame-trace.on` alongside the XBE on the HDD. From the ready screen, start the duel with a rifle burst. Alternate horizontal right-stick reports of ±19000 and ±5000 with neutral gaps. Keep the game running for at least 16 seconds after the first stick pulse. Retrieve `aim-usb.bin`, `frame-trace.bin` and `input-times.bin` from the title directory, then run:
 
 ```sh
 python xbox/tests/aim_latency.py aim-usb.bin frame-trace.bin --pixels input-times.bin

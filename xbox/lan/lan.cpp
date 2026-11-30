@@ -2,11 +2,8 @@
 #include "lan.h"
 #include "enet_platform.h"
 #include <enet/enet.h>
-#include <nxdk/net.h>
-#include <SDL_thread.h>
-#include <SDL_timer.h>
-#include <SDL_atomic.h>
-#include <lwip/netif.h>
+#include <xodk/network/network.h>
+#include <SDL3/SDL.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -14,7 +11,7 @@
 #include "../../source/src/playerstate.h"
 #include "../../source/src/disconnect_reason.h"
 
-extern "C" struct netif *g_pnetif;
+
 
 namespace {
 ENetHost *host;
@@ -109,8 +106,8 @@ void command(int cmd) {Message m; m.word(cmd);m.transmit();}
 // exclusive ownership to this worker until the upload finishes. A null event
 // services acknowledgements and queues gameplay messages for the main thread.
 int service_map_load(void *context) {
-    auto *done=static_cast<SDL_atomic_t *>(context);
-    while (!SDL_AtomicGet(done)) {
+    auto *done=static_cast<SDL_AtomicInt *>(context);
+    while (!SDL_GetAtomicInt(done)) {
         enet_host_service(host,nullptr,0);
         SDL_Delay(8);
     }
@@ -118,11 +115,11 @@ int service_map_load(void *context) {
 }
 bool load_server_map(unsigned index) {
     if (index==active_map) return true;
-    SDL_atomic_t done={};
+    SDL_AtomicInt done={};
     SDL_Thread *worker=SDL_CreateThread(service_map_load,"LAN map load",&done);
     if (!worker) return false;
     bool loaded=platform_select_map(index)!=0;
-    SDL_AtomicSet(&done,1);
+    SDL_SetAtomicInt(&done,1);
     SDL_WaitThread(worker,nullptr);
     return loaded;
 }
@@ -177,7 +174,7 @@ void messages(Reader &r,unsigned now,int sender=-1) {
             int version=r.integer(),auth=r.integer(),password=r.integer();
             if(!r.valid || own<0 || own>=MAXCLIENTS || version!=PROTOCOL_VERSION || auth || password) {stop("requires a compatible open LAN server");return;}
             m.word(SV_SERVINFO_RESPONSE);m.word(now);m.word(time(nullptr)/60);m.word(address.port);
-            unsigned ip=lwip_ntohl(address.host);
+            unsigned ip=ntohl(address.host);
             for(int i=0;i<4;i++) m.byte(ip>>(i*8));
             m.word(0);m.transmit();return;
         }
@@ -193,7 +190,7 @@ void messages(Reader &r,unsigned now,int sender=-1) {
             int mode=r.integer();r.skip(3);
             int index=bundled_map_index(map);
             if(!r.valid || index<0 || mode!=GMODE_DEATHMATCH) {stop("requires a bundled deathmatch map");return;}
-            if(!load_server_map(index)) {stop("map load failed");return;}
+            if(!load_server_map(index)) {stop(*gpu_load_error()?gpu_load_error():"map loading thread unavailable");return;}
             memset(grenade_ids,0,sizeof(grenade_ids));
             memset(deaths,0,sizeof(deaths));
             ready=joining=true;alive=remote_alive=intermission=false;
@@ -415,18 +412,16 @@ unsigned char query_id;
 char browser_hint[96];
 
 SDL_Thread *network_worker;
-SDL_atomic_t worker_finished;
+SDL_AtomicInt worker_finished;
 int initialize_network(void *) {
-    int result=nxNetInit(nullptr);
-    SDL_AtomicSet(&worker_finished,1);
+    int result=xodk_network_initialize(nullptr);
+    SDL_SetAtomicInt(&worker_finished,1);
     return result;
 }
 bool network_init() {
-    // nxdk returns -2 if its DHCP wait expires. The interface is already
-    // registered and can still acquire a lease after the cable is connected.
     if(!network_initialized) {
-        int result=nxNetInit(nullptr);
-        network_initialized=result==0 || (result==-2 && g_pnetif);
+        int result=xodk_network_initialize(nullptr);
+        network_initialized=result==XODK_NETWORK_INITIALIZE_SUCCESS || (result==XODK_NETWORK_INITIALIZE_NO_DHCP_ADDRESS && xodk_network_is_started());
     }
     return network_initialized;
 }
@@ -471,8 +466,9 @@ void read_listing(unsigned now,const ENetAddress &source,Reader &r) {
     Listing &entry=listings[i];
     entry.endpoint={source.host,(enet_uint16)CUBE_SERVINFO_TO_SERV_PORT(source.port)};
     entry.last_seen=now;entry.joinable=!reason;
-    ip4_addr_t ip;ip.addr=source.host;
-    snprintf(entry.row,sizeof(entry.row),"%s   %d/%d   %s",name[0]?name:ip4addr_ntoa(&ip),
+    char ip[INET_ADDRSTRLEN];
+    inet_ntop(AF_INET,&source.host,ip,sizeof(ip));
+    snprintf(entry.row,sizeof(entry.row),"%s   %d/%d   %s",name[0]?name:ip,
              players,capacity,reason?reason:map[0]?map:"Empty server");
 }
 void open_discovery() {
@@ -482,6 +478,15 @@ void open_discovery() {
         close_discovery();snprintf(browser_hint,sizeof(browser_hint),"Network unavailable. B to return.");
     }
 }
+bool interface_address(uint32_t *broadcast=nullptr) {
+    xodk_network_interface_addresses addresses={};
+    xodk_network_get_addresses(&addresses);
+    uint32_t ip,mask;
+    memcpy(&ip,addresses.address.octets,sizeof(ip));
+    memcpy(&mask,addresses.subnet_mask.octets,sizeof(mask));
+    if (broadcast) *broadcast=ip|~mask;
+    return ip!=0;
+}
 void poll_discovery(unsigned now) {
     if(discovery==ENET_SOCKET_NULL || browser_connecting) return;
     for(int i=0;i<listing_count;) {
@@ -490,12 +495,12 @@ void poll_discovery(unsigned now) {
         memmove(listings+i,listings+i+1,(listing_count-i)*sizeof(Listing));
         if(selected>i || (selected>0 && selected==listing_count)) --selected;
     }
-    if(!g_pnetif || !netif_is_up(g_pnetif) || ip4_addr_isany_val(*netif_ip4_addr(g_pnetif))) return;
+    enet_uint32 subnet_broadcast;
+    if(!interface_address(&subnet_broadcast)) return;
     if(!query_id || now-last_query>=1500) {
         query_id=query_id%120+1;last_query=now;
         unsigned char bytes[]={query_id,EXTPING_NOP};
         ENetBuffer buf={bytes,sizeof(bytes)};
-        enet_uint32 subnet_broadcast=netif_ip4_addr(g_pnetif)->addr | ~netif_ip4_netmask(g_pnetif)->addr;
         ENetAddress broadcast={subnet_broadcast,CUBE_SERVINFO_PORT_LAN};
         enet_socket_send(discovery,&broadcast,&buf,1);
     }
@@ -513,7 +518,7 @@ void lan_browser_open(void) {
     browsing=true;selected=listing_count=0;query_id=0;browser_hint[0]=0;
     if(network_initialized) open_discovery();
     else if(!network_worker) {
-        SDL_AtomicSet(&worker_finished,0);
+        SDL_SetAtomicInt(&worker_finished,0);
         network_worker=SDL_CreateThread(initialize_network,"LAN network",nullptr);
         if(!network_worker) snprintf(browser_hint,sizeof(browser_hint),"Could not start networking. B to return.");
     }
@@ -550,7 +555,7 @@ void lan_init(void) {
     }
     fclose(f);
     text[strcspn(read?text:""," \t\r\n")]=0;
-    if(!read || !ip4addr_aton(text,(ip4_addr_t *)&address.host)) {stop("invalid lan-server.txt");return;}
+    if(!read || inet_pton(AF_INET,text,&address.host)!=1) {stop("invalid lan-server.txt");return;}
     address.port=CUBE_DEFAULT_SERVER_PORT;
     if(!prepare_connection()) return;
     snprintf(status,sizeof(status),"LAN  Connecting to %s",text);
@@ -588,10 +593,10 @@ void lan_toggle_primary(unsigned now) {
 }
 void lan_poll(unsigned now) {
     if(choice_time && now-choice_time>=2500) choice_time=0;
-    if(network_worker && SDL_AtomicGet(&worker_finished)) {
+    if(network_worker && SDL_GetAtomicInt(&worker_finished)) {
         int result;
         SDL_WaitThread(network_worker,&result);network_worker=nullptr;
-        network_initialized=result==0 || (result==-2 && g_pnetif);
+        network_initialized=result==XODK_NETWORK_INITIALIZE_SUCCESS || (result==XODK_NETWORK_INITIALIZE_NO_DHCP_ADDRESS && xodk_network_is_started());
         if(browsing && network_initialized) open_discovery();
         else if(browsing) snprintf(browser_hint,sizeof(browser_hint),"Network unavailable. B to return.");
     }
@@ -605,7 +610,7 @@ void lan_poll(unsigned now) {
     }
     if(!host)return;
     if(!peer) {
-        if(connect_start || !netif_is_up(g_pnetif) || ip4_addr_isany_val(*netif_ip4_addr(g_pnetif))) return;
+        if(connect_start || !interface_address()) return;
         connect_start=now?now:1;peer=enet_host_connect(host,&address,3,0);
         if(!peer) {stop("connection failed");return;}
     }

@@ -1,10 +1,7 @@
 #include "map_rotation.h"
-#include <SDL.h>
-#include <hal/debug.h>
-#include <hal/video.h>
-#include <hal/xbox.h>
-#include <xboxkrnl/xboxkrnl.h>
-#include <pbkit/pbkit.h>
+#include <SDL3/SDL.h>
+#include <xodk/title/title.h>
+#include <xodk/graphics/gpu.h>
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
@@ -61,11 +58,11 @@ static const Clip clips[] = {
     [BOT_PAIN4]=CLIP(pain4), [BOT_PAIN5]=CLIP(pain5), [PICKUP_AMMO]=CLIP(pickup_ammo_clip),
     [PICKUP_HEALTH]=CLIP(pickup_health), [PICKUP_HELMET]=CLIP(pickup_helmet), [PICKUP_ARMOUR]=CLIP(pickup_armour)
 };
-static SDL_AudioDeviceID audio_device;
+static SDL_AudioStream *audio_device;
 int platform_select_map(unsigned index) {
     if (active_map==index) return 1;
     unsigned previous=active_map;
-    if (audio_device) SDL_LockAudioDevice(audio_device);
+    if (audio_device) SDL_LockAudioStream(audio_device);
     gpu_unload_map();
     active_map=index;
     ambience_reset();
@@ -73,9 +70,9 @@ int platform_select_map(unsigned index) {
     if (!loaded) {
         gpu_unload_map();
         active_map=previous;
-        if (!index || !gpu_load_map()) XLaunchXBE(NULL);
+        if (!index || !gpu_load_map()) xodk_title_launch_dashboard(XODK_TITLE_DASHBOARD_PAGE_MAIN);
     }
-    if (audio_device) SDL_UnlockAudioDevice(audio_device);
+    if (audio_device) SDL_UnlockAudioStream(audio_device);
     return loaded;
 }
 
@@ -199,7 +196,7 @@ static int actor_volume(MatchSound sound) {
 static void update_audio(const MatchView *v,MatchSound gun) {
     if (!audio_device) return;
     const MatchSound effects[]={gun,v->bot_sound,v->movement_sound,v->pickup_sound,v->pain_sound,v->bot_voice,v->stance_sound,v->air.sound,v->impact.sound};
-    SDL_LockAudioDevice(audio_device);
+    SDL_LockAudioStream(audio_device);
     low_pitch=v->underwater_audio || v->ear_ringing;
     ambience_listener(v->underwater_audio,v->ear_ringing);
     ambience_update(v->camera.x,v->camera.y,v->camera.z,v->camera_yaw);
@@ -260,17 +257,17 @@ static void update_audio(const MatchView *v,MatchSound gun) {
         gain=actor_volume(voices[i].effect)*actor_fade(voices[i].effect,dist);
         voices[i].left=(int)(gain*left+.5f);voices[i].right=(int)(gain*right+.5f);
     }
-    SDL_UnlockAudioDevice(audio_device);
+    SDL_UnlockAudioStream(audio_device);
 }
 
-static float axis(SDL_GameController *pad, SDL_GameControllerAxis a) {
-    float v = SDL_GameControllerGetAxis(pad,a)/32768.f;
+static float axis(SDL_Gamepad *pad, SDL_GamepadAxis a) {
+    float v = SDL_GetGamepadAxis(pad,a)/32768.f;
     return fabsf(v) < .18f ? 0 : copysignf((fabsf(v)-.18f)/.82f,v);
 }
 
-static void read_movement(SDL_GameController *pad, float *forward, float *side) {
-    float x=SDL_GameControllerGetAxis(pad,SDL_CONTROLLER_AXIS_LEFTX)/32768.f;
-    float y=-SDL_GameControllerGetAxis(pad,SDL_CONTROLLER_AXIS_LEFTY)/32768.f;
+static void read_movement(SDL_Gamepad *pad, float *forward, float *side) {
+    float x=SDL_GetGamepadAxis(pad,SDL_GAMEPAD_AXIS_LEFTX)/32768.f;
+    float y=-SDL_GetGamepadAxis(pad,SDL_GAMEPAD_AXIS_LEFTY)/32768.f;
     float radius=hypotf(x,y);
     if(radius<=.18f) return;
     // Full stick travel reaches the two independent movement keys used by stock.
@@ -280,9 +277,9 @@ static void read_movement(SDL_GameController *pad, float *forward, float *side) 
 }
 
 // A circular deadzone lets small diagonal aim corrections follow the stick direction.
-static void read_aim(SDL_GameController *pad, float *turn, float *look) {
-    float x=SDL_GameControllerGetAxis(pad,SDL_CONTROLLER_AXIS_RIGHTX)/32768.f;
-    float y=SDL_GameControllerGetAxis(pad,SDL_CONTROLLER_AXIS_RIGHTY)/32768.f;
+static void read_aim(SDL_Gamepad *pad, float *turn, float *look) {
+    float x=SDL_GetGamepadAxis(pad,SDL_GAMEPAD_AXIS_RIGHTX)/32768.f;
+    float y=SDL_GetGamepadAxis(pad,SDL_GAMEPAD_AXIS_RIGHTY)/32768.f;
     float magnitude=sqrtf(x*x+y*y);
     const float deadzone=.10f;
     if (magnitude<=deadzone) return;
@@ -293,22 +290,44 @@ static void read_aim(SDL_GameController *pad, float *turn, float *look) {
     *look-=y*scale;
 }
 
+static void feed_audio(void *userdata,SDL_AudioStream *stream,int needed,int total) {
+    (void)total;
+    int16_t buffer[256*2];
+    while (needed>=4) {
+        int bytes=needed>(int)sizeof(buffer)?(int)sizeof(buffer):needed&~3;
+        mix_audio(userdata,(Uint8 *)buffer,bytes);
+        if (!SDL_PutAudioStreamData(stream,buffer,bytes)) break;
+        needed-=bytes;
+    }
+}
+
 int main(void) {
-    if (!XVideoSetMode(1280,720,32,REFRESH_60HZ)) XVideoSetMode(640,480,32,REFRESH_DEFAULT);
-    VIDEO_MODE mode = XVideoGetMode();
-    if (SDL_Init(SDL_INIT_GAMECONTROLLER) || !gpu_init(mode.width,mode.height)) { debugPrint("AssaultCube init failed"); return 1; }
-    if (SDL_InitSubSystem(SDL_INIT_AUDIO)==0) {
-        SDL_AudioSpec spec = {0};
-        spec.freq = 48000; spec.format = AUDIO_S16LSB; spec.channels = 2; spec.samples = 256; spec.callback = mix_audio;
-        audio_device = SDL_OpenAudioDevice(NULL,0,&spec,NULL,0);
-        if (audio_device) SDL_PauseAudioDevice(audio_device,0);
+    if (!SDL_Init(SDL_INIT_VIDEO|SDL_INIT_GAMEPAD)) return 1;
+    SDL_DisplayMode mode;
+    SDL_DisplayID display=SDL_GetPrimaryDisplay();
+    if (!SDL_GetClosestFullscreenDisplayMode(display,1280,720,60,false,&mode)) {
+        const SDL_DisplayMode *current=SDL_GetCurrentDisplayMode(display);
+        if (!current) return 1;
+        mode=*current;
+    }
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE,24);
+    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE,8);
+    SDL_Window *window=SDL_CreateWindow("AssaultCube",mode.w,mode.h,SDL_WINDOW_OPENGL);
+    if (!window || !SDL_SetWindowFullscreenMode(window,&mode) || !SDL_GL_CreateContext(window)) return 1;
+    SDL_GL_SetSwapInterval(1);
+    if (!gpu_init(mode.w,mode.h)) return 1;
+    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES,"256");
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        SDL_AudioSpec spec={.format=SDL_AUDIO_S16LE,.channels=2,.freq=48000};
+        audio_device=SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&spec,feed_audio,NULL);
+        if (audio_device) SDL_ResumeAudioStreamDevice(audio_device);
     }
     Pad pads[PAD_COUNT] = {0};
     unsigned last = SDL_GetTicks();
     unsigned sample_start = last, frames = 0, fps10 = 0;
-    unsigned previous_vblank=pb_get_vbl_counter();
+    unsigned previous_vblank=xodk_gpu_get_vertical_blank_count();
     unsigned refreshes=1;
-    unsigned refresh_hz=mode.refresh==50 ? 50 : 60;
+    unsigned refresh_hz=mode.refresh_rate<55 ? 50 : 60;
     float refresh_period=1.f/refresh_hz;
     MatchView view = {0};
     gpu_trace_init();
@@ -322,7 +341,7 @@ int main(void) {
     for (;;) {
         gpu_begin_input(refresh_hz,view.respawning || view.respawn_work_pending,view.bot_shot_pending);
         SDL_PumpEvents();
-        SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+        SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
         refresh_pads(pads);
         unsigned now = SDL_GetTicks(), elapsed = now-last;
         last = now;
@@ -339,42 +358,42 @@ int main(void) {
         int grenade_select=0, knife_select=0, lan_knife=0, swap = 0, fire = 0, refill = 0, start = 0, connected = 0;
         for (int i = 0; i < PAD_COUNT; ++i) if (pads[i].handle) {
             Pad *pad = &pads[i];
-            SDL_GameController *p = pad->handle;
+            SDL_Gamepad *p = pad->handle;
             ++connected;
             read_movement(p,&move,&strafe);
             read_aim(p,&turn,&look);
-            jump |= SDL_GameControllerGetButton(p,SDL_CONTROLLER_BUTTON_A);
-            crouch |= SDL_GameControllerGetButton(p,SDL_CONTROLLER_BUTTON_B);
-            showmap |= SDL_GameControllerGetButton(p,SDL_CONTROLLER_BUTTON_BACK);
-            int rt = axis(p,SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > .25f;
+            jump |= SDL_GetGamepadButton(p,SDL_GAMEPAD_BUTTON_SOUTH);
+            crouch |= SDL_GetGamepadButton(p,SDL_GAMEPAD_BUTTON_EAST);
+            showmap |= SDL_GetGamepadButton(p,SDL_GAMEPAD_BUTTON_BACK);
+            int rt = axis(p,SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > .25f;
             fire |= rt;
-            scope |= axis(p,SDL_CONTROLLER_AXIS_TRIGGERLEFT) > .25f;
-            int x = SDL_GameControllerGetButton(p,SDL_CONTROLLER_BUTTON_X);
+            scope |= axis(p,SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > .25f;
+            int x = SDL_GetGamepadButton(p,SDL_GAMEPAD_BUTTON_WEST);
             refill |= x && !pad->previous_reload;
             pad->previous_reload = x;
-            int y = SDL_GameControllerGetButton(p,SDL_CONTROLLER_BUTTON_Y);
-            int down=SDL_GameControllerGetButton(p,SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+            int y = SDL_GetGamepadButton(p,SDL_GAMEPAD_BUTTON_NORTH);
+            int down=SDL_GetGamepadButton(p,SDL_GAMEPAD_BUTTON_DPAD_DOWN);
             if (down) buttons|=DOWN;
-            int up=SDL_GameControllerGetButton(p,SDL_CONTROLLER_BUTTON_DPAD_UP);
+            int up=SDL_GetGamepadButton(p,SDL_GAMEPAD_BUTTON_DPAD_UP);
             if (up) buttons|=UP;
-            int melee=SDL_GameControllerGetButton(p,SDL_CONTROLLER_BUTTON_RIGHTSTICK);
+            int melee=SDL_GetGamepadButton(p,SDL_GAMEPAD_BUTTON_RIGHT_STICK);
             lan_knife |= melee && !pad->previous_melee;
             pad->previous_melee=melee;
             knife_select |= down && !pad->previous_knife;
             pad->previous_knife=down;
-            int menu = SDL_GameControllerGetButton(p,SDL_CONTROLLER_BUTTON_START);
-            classic |= SDL_GameControllerGetButton(p,SDL_CONTROLLER_BUTTON_DPAD_LEFT);
-            int right=SDL_GameControllerGetButton(p,SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+            int menu = SDL_GetGamepadButton(p,SDL_GAMEPAD_BUTTON_START);
+            classic |= SDL_GetGamepadButton(p,SDL_GAMEPAD_BUTTON_DPAD_LEFT);
+            int right=SDL_GetGamepadButton(p,SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
             tuned|=right;grenade_select|=right && !pad->previous_grenade;pad->previous_grenade=right;
             swap |= y && !pad->previous_swap;
             start |= menu && !pad->previous_start;
             pad->previous_swap = y;
             pad->previous_start = menu;
-            int reset = rt && axis(p,SDL_CONTROLLER_AXIS_TRIGGERLEFT) > .5f &&
-                     SDL_GameControllerGetButton(p,SDL_CONTROLLER_BUTTON_BACK) &&
-                     SDL_GameControllerGetButton(p,SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+            int reset = rt && axis(p,SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > .5f &&
+                     SDL_GetGamepadButton(p,SDL_GAMEPAD_BUTTON_BACK) &&
+                     SDL_GetGamepadButton(p,SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
             pad->reset_ms = reset ? pad->reset_ms+elapsed : 0;
-            if (pad->reset_ms >= 1000) XReboot();
+            if (pad->reset_ms >= 1000) xodk_title_reboot();
         }
         if (jump) buttons|=ACCEPT;
         if (crouch) buttons|=CANCEL;
@@ -402,9 +421,9 @@ int main(void) {
                 else if (!system.confirming) system.confirming=1;
                 else {
                     switch (system.choice) {
-                    case MENU_DASHBOARD: XLaunchXBE(NULL); XReboot(); break;
-                    case MENU_RESTART: XReboot(); break;
-                    case MENU_SHUTDOWN: HalInitiateShutdown(); break;
+                    case MENU_DASHBOARD: xodk_title_launch_dashboard(XODK_TITLE_DASHBOARD_PAGE_MAIN); xodk_title_reboot(); break;
+                    case MENU_RESTART: xodk_title_reboot(); break;
+                    case MENU_SHUTDOWN: xodk_title_power_off(); break;
                     default: break;
                     }
                 }
@@ -417,7 +436,8 @@ int main(void) {
         int network=lan_connected(),menu_input=browser_input || paused || system.choice!=MENU_CLOSED;
         int pause_audio=system.choice!=MENU_CLOSED && !network;
         if(audio_device && pause_audio!=audio_paused) {
-            SDL_PauseAudioDevice(audio_device,pause_audio);
+            if (pause_audio) SDL_PauseAudioStreamDevice(audio_device);
+            else SDL_ResumeAudioStreamDevice(audio_device);
             audio_paused=pause_audio;
         }
         if (releasing && !buttons && !fire) releasing=0;

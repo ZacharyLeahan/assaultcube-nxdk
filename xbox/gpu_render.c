@@ -1,18 +1,15 @@
 #include "level_assets.h"
 #include "map_data.h"
 #include "ambience.h"
-#include <hal/debug.h>
+#include <SDL3/SDL.h>
+#include <xodk/graphics/gpu.h>
+#include <xodk/graphics/video.h>
 #include "gpu_render.h"
 #include "lan/lan.h"
 #include "geometry.h"
 #include "shot_light.h"
 #include "navigation.h"
 #define GL_GLEXT_PROTOTYPES
-#include <pbgl.h>
-#include <xboxkrnl/xboxkrnl.h>
-#include <pbkit/pbkit.h>
-#include <pbkit/pbkit_pushbuffer.h>
-#include <pbkit/nv_regs.h>
 #include <GL/gl.h>
 #include <GL/glext.h>
 #include <math.h>
@@ -21,7 +18,7 @@
 #include <string.h>
 #include <zlib.h>
 
-typedef struct { unsigned offset, bytes, width, height, mip, indexed, unpacked, grayscale; } ImageInfo;
+typedef struct { unsigned offset, bytes, width, height, mip, encoding, unpacked, grayscale; } ImageInfo;
 typedef struct { unsigned texture, first, count, primitive; } Batch;
 typedef struct { unsigned batch,offset,idle,indices,vertices; } HudFrame;
 typedef struct { int x, y, w, h; } Glyph;
@@ -102,7 +99,7 @@ static struct { float x, y; } radar_rim[RADAR_SEGMENTS+1];
 static unsigned tick_hz, last_flip, sample_tick, work_ticks[32], work_index, work_count;
 static int holdoff;
 void gpu_begin_input(unsigned refresh_hz, int respawning, int bot_shot_pending) {
-    unsigned now=(unsigned)KeQueryPerformanceCounter();
+    unsigned now=(unsigned)(SDL_GetTicksNS()/1000);
     if (work_count==32 && !holdoff && !respawning) {
         unsigned peak=0;
         for (unsigned i=0;i<32;++i) if (work_ticks[i]>peak) peak=work_ticks[i];
@@ -114,14 +111,10 @@ void gpu_begin_input(unsigned refresh_hz, int respawning, int bot_shot_pending) 
         unsigned since=now-last_flip;
         if (since<offset) {
             unsigned ms=(offset-since)*1000/tick_hz;
-            if (ms) {
-                LARGE_INTEGER interval;
-                interval.QuadPart=-(long long)ms*10000;
-                KeDelayExecutionThread(KernelMode,FALSE,&interval);
-            }
+            if (ms) SDL_Delay(ms);
         }
     }
-    sample_tick=(unsigned)KeQueryPerformanceCounter();
+    sample_tick=(unsigned)(SDL_GetTicksNS()/1000);
 }
 
 static voidpf zalloc_gpu(voidpf opaque, uInt count, uInt size) {
@@ -130,8 +123,12 @@ static voidpf zalloc_gpu(voidpf opaque, uInt count, uInt size) {
 }
 static void zfree_gpu(voidpf opaque, voidpf data) { (void)opaque; free(data); }
 
+static char load_error[64];
+const char *gpu_load_error(void) { return load_error; }
+
 static int gpu_failure(int line,int texture) {
-    debugPrint("GPU load failed, line %d texture %d\n",line,texture);
+    snprintf(load_error,sizeof(load_error),"map load failed (line %d, texture %d)",line,texture);
+    SDL_Log("GPU load failed, line %d texture %d\n",line,texture);
     FILE *f=fopen("D:\\gpu-init-error.txt","w");
     if(f) {fprintf(f,"Renderer initialization failed at line %d, texture %d\n",line,texture);fclose(f);}
     return 0;
@@ -156,12 +153,23 @@ static int upload_texture(unsigned i,unsigned slot) {
     free(packed);
     if (!ok) {free(pixels);return 0;}
     glBindTexture(GL_TEXTURE_2D,textures[slot]);
-    glTexParameteri(GL_TEXTURE_2D,GL_GENERATE_MIPMAP,im->mip && !im->indexed);
+    glTexParameteri(GL_TEXTURE_2D,GL_GENERATE_MIPMAP,im->mip && im->encoding==0);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,im->mip?GL_LINEAR_MIPMAP_LINEAR:GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,i<SKY_TEX?GL_REPEAT:GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,i<SKY_TEX?GL_REPEAT:GL_CLAMP_TO_EDGE);
-    if (im->indexed) {
+    if (im->encoding==2) {
+        const unsigned char *blocks=pixels;
+        unsigned w=im->width,h=im->height;
+        for (unsigned level=0;;++level) {
+            unsigned bytes=((w+3)/4)*((h+3)/4)*8;
+            glCompressedTexImage2D(GL_TEXTURE_2D,level,GL_COMPRESSED_RGB_S3TC_DXT1_EXT,w,h,0,bytes,blocks);
+            blocks+=bytes;
+            if (!im->mip || (w==1 && h==1)) break;
+            w=w>1?w/2:1;
+            h=h>1?h/2:1;
+        }
+    } else if (im->encoding==1) {
         const unsigned char *indices=pixels+256*3;
         unsigned w=im->width,h=im->height;
         for (unsigned level=0;;++level) {
@@ -171,7 +179,7 @@ static int upload_texture(unsigned i,unsigned slot) {
             indices+=w*h;
             w=w>1?w/2:1; h=h>1?h/2:1;
         }
-        // Refresh pbGL's sampler state after uploading the complete mip chain.
+        // Enable trilinear filtering once the full mip chain is available.
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
     } else {
         GLenum format=im->grayscale?GL_LUMINANCE_ALPHA:GL_RGBA;
@@ -195,20 +203,19 @@ static void update_player_skins(const MatchView *v) {
 
 int gpu_init(int width, int height) {
     int texture_index=-1;
-    tick_hz=(unsigned)KeQueryPerformanceFrequency();
+    tick_hz=1000000u;
     for (unsigned i=0;i<=RADAR_SEGMENTS;++i) {
         float a=i*(6.2831853f/RADAR_SEGMENTS);
         radar_rim[i].x=cosf(a);
         radar_rim[i].y=sinf(a);
     }
-    if (!map_data_open() || pbgl_init(1)) return gpu_failure(__LINE__,texture_index);
-    stream = pbgl_alloc(STREAM_CAPACITY*sizeof(Vertex));
+    if (!map_data_open()) return gpu_failure(__LINE__,texture_index);
+    stream = xodk_gpu_allocate_memory(STREAM_CAPACITY*sizeof(Vertex),64);
     if (!stream) return gpu_failure(__LINE__,texture_index);
     aspect = (float)width/height;
     hud_width = aspect*720;
+    glPixelStorei(GL_UNPACK_ALIGNMENT,1);
     glViewport(0,0,width,height);
-    pbgl_set_swap_interval(0);
-    pb_show_debug_screen();
     return gpu_load_map();
 }
 
@@ -218,13 +225,13 @@ void gpu_unload_map(void) {
     glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,0);
     if (texture_count) glDeleteTextures(texture_count,textures);
     texture_count=0;
-    if (geometry) pbgl_free(geometry);
+    if (geometry) xodk_gpu_free_memory(geometry);
     geometry=NULL;
-    if (world_light_uv) pbgl_free(world_light_uv);
+    if (world_light_uv) xodk_gpu_free_memory(world_light_uv);
     world_light_uv=NULL;
-    if (pose_positions) pbgl_free(pose_positions);
+    if (pose_positions) xodk_gpu_free_memory(pose_positions);
     pose_positions=NULL;
-    if (shadow_positions) pbgl_free(shadow_positions);
+    if (shadow_positions) xodk_gpu_free_memory(shadow_positions);
     shadow_positions=NULL;
 }
 
@@ -234,7 +241,7 @@ int gpu_load_map(void) {
     select_weapon_art();select_world_weapons();
     resident[0]=0;resident[1]=4;
     shot_light_init();
-    geometry = pbgl_alloc(VERTEX_BYTES);
+    geometry = xodk_gpu_allocate_memory(VERTEX_BYTES,64);
     if (!geometry) return gpu_failure(__LINE__,texture_index);
     unsigned packed_size=0;
     void *packed=level_geometry_read(&packed_size);
@@ -250,7 +257,7 @@ int gpu_load_map(void) {
     memcpy(geometry,source,VERTEX_BYTES);
     const Batch *last_world=&batches[WORLD_BATCHES-1];
     unsigned world_count=last_world->first+last_world->count;
-    world_light_uv=pbgl_alloc(world_count*sizeof(*world_light_uv));
+    world_light_uv=xodk_gpu_allocate_memory(world_count*sizeof(*world_light_uv),64);
     if (!world_light_uv) {
         free(source);
         return gpu_failure(__LINE__,texture_index);
@@ -268,9 +275,9 @@ int gpu_load_map(void) {
         if (art->death_batch) extra=MAX_COUNT(extra,batches[BODY_BATCH].count+batches[art->death_batch].count);
     }
     unsigned count=batches[BODY_BATCH].count+world_gun+extra;
-    pose_positions=pbgl_alloc(count*sizeof(Position));
+    pose_positions=xodk_gpu_allocate_memory(count*sizeof(Position),64);
     if (!pose_positions) return gpu_failure(__LINE__,texture_index);
-    shadow_positions=pbgl_alloc(SHADOW_CAPACITY*sizeof(Position));
+    shadow_positions=xodk_gpu_allocate_memory(SHADOW_CAPACITY*sizeof(Position),64);
     if (!shadow_positions) return gpu_failure(__LINE__,texture_index);
     glGenTextures(images_capacity,textures);
     if (glGetError()!=GL_NO_ERROR) return gpu_failure(__LINE__,-1);
@@ -495,10 +502,7 @@ static void bot_transform(const MatchView *v) {
     glRotatef(-v->bot_tilt*57.29578f,0,1,0);
 }
 static void stencil_reference(unsigned value) {
-    // The bundled pbGL stores glStencilFunc's reference but omits the NV2A register.
-    uint32_t *p=pb_begin();
-    p=pb_push1(p,NV097_SET_STENCIL_FUNC_REF,value);
-    pb_end(p);
+    glStencilFunc(GL_ALWAYS,value,255);
 }
 static void draw_shadow_volumes(const MatchView *v,unsigned bot_count) {
     if (bot_count) {
@@ -1194,7 +1198,7 @@ unsigned gpu_present(const MatchView *v,const MatchInput *input,int aimed,unsign
     bind_vertices(stream);
     glDepthMask(GL_TRUE);
     // The sky covers the background. Clear the full tiled Z24S8 surface for z compression.
-    pb_erase_depth_stencil_buffer(0,0,pb_back_buffer_width(),pb_back_buffer_height());
+    glClear(GL_DEPTH_BUFFER_BIT|GL_STENCIL_BUFFER_BIT);
     color(1,1,1,1);
     glEnable(GL_DEPTH_TEST);
     // The clear leaves stencil zero. Opaque pixels, including the gun, hide the sky.
@@ -1211,30 +1215,29 @@ unsigned gpu_present(const MatchView *v,const MatchInput *input,int aimed,unsign
     if (view_weapon) muzzle_flash(v);
     glDepthRange(0,1);
     hud(v,fps10,connected,input->showmap,input->scores,aimed,menu);
-    // Show the completed surface at vblank. The default pbkit queue can expose
-    // an in-progress frame on this console when rendering the full 720p scene.
+    // Finish GPU writes before sampling the surface for frame tracing.
     glFinish();
-    work_ticks[work_index++ % 32]=(unsigned)KeQueryPerformanceCounter()-sample_tick;
+    work_ticks[work_index++ % 32]=(unsigned)(SDL_GetTicksNS()/1000)-sample_tick;
     if (work_count<32) ++work_count;
-    unsigned address=(unsigned)pb_back_buffer() & 0x03ffffff;
+    unsigned address=(unsigned)xodk_gpu_get_back_buffer() & 0x03ffffff;
     unsigned signature=0;
     if (v->phase==PLAYING && ((trace_trigger==TRACE_PISTOL && v->bot_weapon==VIEW_PISTOL) ||
                               (trace_trigger==TRACE_AMMO && v->bot_supply>=0))) trace_trigger=TRACE_NOW;
     if (tracing && trace_trigger==TRACE_NOW && (v->phase==PLAYING || sample_count)) {
         // Sample the completed scene on both sides of the reticle, above the weapon.
-        const uint32_t *row=(const uint32_t *)pb_back_buffer()+
-            (pb_back_buffer_height()*9/20)*(pb_back_buffer_pitch()/4);
+        const uint32_t *row=(const uint32_t *)xodk_gpu_get_back_buffer()+
+            (xodk_gpu_get_framebuffer_height()*9/20)*(xodk_gpu_get_framebuffer_pitch()/4);
         for (unsigned i=1;i<=16;++i)
-            signature=signature*16777619u ^ row[pb_back_buffer_width()*i/17];
+            signature=signature*16777619u ^ row[xodk_gpu_get_framebuffer_width()*i/17];
     }
-    unsigned vblank=pb_wait_for_vbl();
-    unsigned prior=VIDEOREG(PCRTC_START) & 0x03ffffff;
-    VIDEOREG(PCRTC_START)=address;
+    unsigned prior=(uintptr_t)xodk_video_get_framebuffer() & 0x03ffffff;
+    SDL_GL_SwapWindow(SDL_GL_GetCurrentWindow());
+    unsigned vblank=xodk_gpu_get_vertical_blank_count();
     static unsigned previous_vblank;
     if (vblank-previous_vblank!=1) holdoff=32;
     else if (holdoff) --holdoff;
     previous_vblank=vblank;
-    last_flip=(unsigned)KeQueryPerformanceCounter();
+    last_flip=(unsigned)(SDL_GetTicksNS()/1000);
     if (duel_frames && menu->choice==MENU_CLOSED && v->phase==PLAYING && duel_count<DUEL_CAPACITY) {
         duel_frames[duel_count++]=(DuelFrame){tracking_frame(v,input,aimed),vblank};
     } else if (duel_count && v->phase==INTERMISSION) {
@@ -1252,10 +1255,10 @@ unsigned gpu_present(const MatchView *v,const MatchInput *input,int aimed,unsign
         impact_counts[sample_count]=v->mark_count;
         tracking_frames[sample_count]=tracking_frame(v,input,aimed);
         FrameSample *sample=&samples[sample_count++];
-        *sample=(FrameSample){(unsigned)KeQueryPerformanceCounter(),pb_get_vbl_counter(),
+        *sample=(FrameSample){(unsigned)(SDL_GetTicksNS()/1000),xodk_gpu_get_vertical_blank_count(),
                               prior,address,v->camera_yaw,v->camera.z,v->respawning};
         if (sample_count==sizeof(samples)/sizeof(samples[0])) {
-            unsigned hz=(unsigned)KeQueryPerformanceFrequency();
+            unsigned hz=(unsigned)1000000u;
             FILE *file=fopen("D:\\frame-trace.bin","wb");
             if (file) {
                 fwrite(&hz,sizeof(hz),1,file);
@@ -1269,7 +1272,7 @@ unsigned gpu_present(const MatchView *v,const MatchInput *input,int aimed,unsign
             }
             file=fopen("D:\\tracking.bin","wb");
             if (file) {
-                float focal_pixels=.5f*pb_back_buffer_width();
+                float focal_pixels=.5f*xodk_gpu_get_framebuffer_width();
                 fwrite("ACT1",4,1,file);
                 fwrite(&focal_pixels,sizeof(focal_pixels),1,file);
                 fwrite(tracking_frames,sizeof(tracking_frames),1,file);
@@ -1284,6 +1287,5 @@ unsigned gpu_present(const MatchView *v,const MatchInput *input,int aimed,unsign
             tracing=0;
         }
     }
-    pbgl_swap_buffers();
     return vblank;
 }

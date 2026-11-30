@@ -2,31 +2,27 @@
 
 void refresh_pads(Pad pads[PAD_COUNT]) {
     // Device indices can change during a swap. Instance IDs follow the attachment.
-    SDL_JoystickID ids[PAD_COUNT];
-    int count = SDL_NumJoysticks();
-    if (count < 0) return;
-    if (count > PAD_COUNT) count = PAD_COUNT;
-    for (int i = 0; i < count; ++i) ids[i] = SDL_JoystickGetDeviceInstanceID(i);
-
+    int count=0;
+    SDL_JoystickID *ids=SDL_GetGamepads(&count);
+    if (!ids) return;
     for (int slot = 0; slot < PAD_COUNT; ++slot) {
         Pad *pad = &pads[slot];
         if (!pad->handle) continue;
         int i = 0;
         while (i < count && ids[i] != pad->id) ++i;
-        if (i == count || !SDL_GameControllerGetAttached(pad->handle)) {
-            SDL_GameControllerClose(pad->handle);
+        if (i == count || !SDL_GamepadConnected(pad->handle)) {
+            SDL_CloseGamepad(pad->handle);
             *pad = (Pad){0};
         }
     }
     for (int i = 0; i < count; ++i) {
-        if (ids[i] < 0 || SDL_GameControllerFromInstanceID(ids[i])) continue;
+        if (SDL_GetGamepadFromID(ids[i])) continue;
         for (int slot = 0; slot < PAD_COUNT; ++slot) {
             if (pads[slot].handle) continue;
-            if (SDL_IsGameController(i)) {
-                pads[slot].handle = SDL_GameControllerOpen(i);
-                pads[slot].id = ids[i];
-            }
+            pads[slot].handle = SDL_OpenGamepad(ids[i]);
+            if (pads[slot].handle) pads[slot].id = ids[i];
             break;
         }
     }
+    SDL_free(ids);
 }

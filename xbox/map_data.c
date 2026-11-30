@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #ifndef AC_HOST_TEST
-#include <xboxkrnl/xboxkrnl.h>
+#include <xodk/title/title.h>
 #endif
 
 static FILE *asset_file;
@@ -15,9 +15,7 @@ int map_data_open(void) {
     asset_length=(unsigned)ftell(asset_file);
 #else
     char path[512];
-    if (XeImageFileName->Length >= sizeof(path)) return 0;
-    memcpy(path,XeImageFileName->Buffer,XeImageFileName->Length);
-    path[XeImageFileName->Length]=0;
+    if (!xodk_title_get_image_path(path,sizeof(path))) return 0;
     const char *name=strrchr(path, '\\');
     char title_path[520];
     snprintf(title_path,sizeof(title_path),"D:\\%s",name?name+1:path);
