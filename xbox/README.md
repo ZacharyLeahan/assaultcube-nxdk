@@ -90,6 +90,8 @@ The Xbox duel uses its own bot AI and movement code. The renderer includes the o
 
 ## Verification
 
+The XODK v0.1.2 build booted on a 64 MB xemu configuration and started a one-bot duel on `ac_desert`. In a separate session, **Join LAN Game** found a stock Windows 1.3.0.2 server. The Xbox and Windows players stayed connected through all four bundled maps. The SDL3 virtual-controller swap and portable duel regressions passed. The original-hardware measurements below were made with nxdk builds. Physical-console validation of the XODK build is pending.
+
 With baked assets and host C and C++ compilers on PATH, run `python xbox/tests/run.py`. Set `CC` and `CXX` to select the compilers. The regression uses the actual map and crosshair ray and player-cylinder intersection for the opening volley, then checks bot pursuit, frags, respawns, the score and time limits, and rematch reset.
 
 For the input regression, compile `controllers.c` and `tests/controllers.c` together with desktop SDL3 and run the resulting executable with two free controller slots. It replaces a virtual gamepad between frames, discards queued device events, and checks Start on the replacement while the other pad stays open.
