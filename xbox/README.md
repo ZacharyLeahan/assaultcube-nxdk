@@ -66,6 +66,8 @@ This branch uses [XODK](https://github.com/ZacharyLeahan/xodk). Use the [v0.1.2 
 make -C xbox -j4 XODK_DIR=/absolute/path/to/xodk iso
 ```
 
+On Windows, run `xbox/build-msys.sh` from an MSYS2 MinGW64 shell with GNU make, Python 3 and G++ installed. Set `XODK_SOURCE` to the matching fork checkout, `XODK_DIR` to the unpacked SDK and `XODK_LLVM` to the [portable LLVM-MinGW 21.1.8 toolchain](https://github.com/mstorsjo/llvm-mingw/releases/tag/20251216). Use absolute MSYS paths. For a disc image, set `EXTRACT_XISO` to a native Windows `extract-xiso.exe` and run `bash xbox/build-msys.sh -j4 iso`. The script builds the Windows XBE packer from the fork.
+
 Copy `xbox/build/xbox/default.xbe` into its own Games folder on a homebrew-capable Xbox. The XBE includes all four maps and their assets. XBMC can launch it over FTP with `SITE RunXBE F:\Games\AssaultCube\default.xbe`. For xemu, mount `xbox/build/AssaultCube.iso` as the DVD and press **Start** for the bot duel or **A** for LAN discovery.
 
 xbased 1.2.15 and 1.2.25 stop during XODK startup on the unimplemented retail kernel function `RtlVsnprintf` (ordinal 363). The earlier nxdk build remains available in the published releases.

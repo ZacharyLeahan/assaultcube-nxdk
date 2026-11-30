@@ -1,6 +1,6 @@
 # AssaultCube on the original Xbox
 
-**Early Xbox prototype.** Play a local deathmatch against one easy bot on `ac_desert`. First to three frags wins, with a 90-second time limit. Built with [nxdk](https://github.com/XboxDev/nxdk).
+**Early Xbox prototype.** Play a local deathmatch against one easy bot on `ac_desert`. First to three frags wins, with a 90-second time limit. The published prototype uses [nxdk](https://github.com/XboxDev/nxdk). This development branch builds with [XODK](https://github.com/ZacharyLeahan/xodk).
 
 1. [Download default.xbe](https://github.com/ZacharyLeahan/assaultcube-nxdk/releases/download/xbox-prototype-3/default.xbe). The game assets are included in this one file.
 2. On an original Xbox set up for homebrew, create a folder such as `F:\Games\AssaultCube\` and copy `default.xbe` into it by FTP.
